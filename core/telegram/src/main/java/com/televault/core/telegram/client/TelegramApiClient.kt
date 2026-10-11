@@ -4,10 +4,13 @@ import com.televault.core.common.model.AppResult
 import com.televault.core.common.util.StructuredLogger
 import com.televault.core.telegram.model.ForumTopic
 import com.televault.core.telegram.model.TelegramChatMember
+import com.televault.core.telegram.model.TelegramErrorResponse
 import com.televault.core.telegram.model.TelegramMessage
 import com.televault.core.telegram.model.TelegramResponse
 import com.televault.core.telegram.model.TelegramUser
 import com.televault.core.telegram.util.StreamingRequestBody
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
@@ -23,6 +26,40 @@ class TelegramApiClient @Inject constructor(
     private val okHttpClient: OkHttpClient
 ) {
 
+    companion object {
+        fun sanitizeToken(token: String): String {
+            var clean = token.trim()
+                .replace("\"", "")
+                .replace("'", "")
+                .replace("\u00A0", "")
+                .replace("\r", "")
+                .replace("\n", "")
+                .trim()
+
+            // If user pasted full endpoint e.g. https://api.telegram.org/bot<token>/getMe
+            if (clean.contains("/bot")) {
+                clean = clean.substringAfter("/bot").substringBefore("/").substringBefore("?")
+            }
+
+            // If user prefixed with 'bot' e.g. bot123456:ABC...
+            if (clean.startsWith("bot", ignoreCase = true) && clean.length > 3 && clean[3].isDigit()) {
+                clean = clean.substring(3)
+            }
+
+            if (clean.startsWith("@")) {
+                clean = clean.substring(1)
+            }
+
+            return clean.trim()
+        }
+
+        fun isValidTokenFormat(token: String): Boolean {
+            val clean = sanitizeToken(token)
+            val parts = clean.split(":")
+            return parts.size == 2 && parts[0].isNotEmpty() && parts[0].all { it.isDigit() } && parts[1].length >= 5
+        }
+    }
+
     private val json = Json {
         ignoreUnknownKeys = true
         isLenient = true
@@ -36,16 +73,30 @@ class TelegramApiClient @Inject constructor(
     }
 
     private fun getEndpoint(botToken: String, method: String): String {
+        val clean = sanitizeToken(botToken)
         val base = customBaseUrl ?: "https://api.telegram.org"
-        return "$base/bot$botToken/$method"
+        return "$base/bot$clean/$method"
     }
 
     suspend fun getMe(botToken: String): AppResult<TelegramUser> {
-        val url = getEndpoint(botToken, "getMe")
+        val cleanToken = sanitizeToken(botToken)
+        if (!isValidTokenFormat(cleanToken)) {
+            return AppResult.Error(
+                IllegalArgumentException("Invalid token format"),
+                "Invalid bot token format. Tokens from @BotFather look like '123456789:ABCdefGhIJKlmNoPQRsTUVwxyZ'"
+            )
+        }
+        val url = getEndpoint(cleanToken, "getMe")
         val request = Request.Builder().url(url).get().build()
         return executeCall(request) { body ->
-            json.decodeFromString<TelegramResponse<TelegramUser>>(body).result
-                ?: throw IllegalStateException("Empty user result")
+            val parsed = json.decodeFromString<TelegramResponse<TelegramUser>>(body)
+            if (!parsed.ok || parsed.result == null) {
+                throw TelegramApiException(
+                    parsed.errorCode ?: 400,
+                    parsed.description ?: "Empty user result"
+                )
+            }
+            parsed.result
         }
     }
 
@@ -202,35 +253,50 @@ class TelegramApiClient @Inject constructor(
         }
     }
 
-    private fun <T> executeCall(request: Request, parser: (String) -> T): AppResult<T> {
-        return try {
+    private suspend fun <T> executeCall(request: Request, parser: (String) -> T): AppResult<T> = withContext(Dispatchers.IO) {
+        try {
             val response = okHttpClient.newCall(request).execute()
             val body = response.body?.string() ?: ""
 
             if (!response.isSuccessful) {
                 if (response.code == 429) {
-                    val parsed = runCatching { json.decodeFromString<TelegramResponse<Unit>>(body) }.getOrNull()
-                    val retryAfter = parsed?.parameters?.retryAfterSeconds ?: 5
+                    val errorParsed = runCatching { json.decodeFromString<TelegramErrorResponse>(body) }.getOrNull()
+                    val retryAfter = errorParsed?.parameters?.retryAfterSeconds ?: 5
                     StructuredLogger.w("TelegramApiClient", "Rate limited (429). Retry after: $retryAfter s")
-                    return AppResult.Error(
+                    return@withContext AppResult.Error(
                         TelegramRateLimitException(retryAfter),
                         "Rate limited by Telegram. Retry after $retryAfter seconds."
                     )
                 }
-                val errorDesc = runCatching {
-                    json.decodeFromString<TelegramResponse<Unit>>(body).description
-                }.getOrNull() ?: response.message
-                StructuredLogger.e("TelegramApiClient", "HTTP ${response.code}: $errorDesc")
-                return AppResult.Error(
-                    TelegramApiException(response.code, errorDesc),
-                    "Telegram error (${response.code}): $errorDesc"
+                val errorParsed = runCatching {
+                    json.decodeFromString<TelegramErrorResponse>(body)
+                }.getOrNull()
+
+                val rawDesc = errorParsed?.description ?: response.message
+                val userFriendlyMessage = when (response.code) {
+                    401 -> "Unauthorized (401): Invalid bot token. Please check that you copied the complete token from @BotFather."
+                    404 -> "Not Found (404): Telegram endpoint or bot not found."
+                    403 -> "Forbidden (403): Bot was blocked by the user or lacks permissions."
+                    else -> "Telegram error (${response.code}): ${if (rawDesc.isNotBlank()) rawDesc else "Request failed"}"
+                }
+
+                StructuredLogger.e("TelegramApiClient", "HTTP ${response.code}: $rawDesc")
+                return@withContext AppResult.Error(
+                    TelegramApiException(response.code, rawDesc),
+                    userFriendlyMessage
                 )
             }
 
             AppResult.Success(parser(body))
         } catch (e: Exception) {
             StructuredLogger.e("TelegramApiClient", "Network failure calling Telegram", e)
-            AppResult.Error(e, e.localizedMessage ?: "Network error")
+            val msg = when {
+                e is java.net.UnknownHostException -> "No internet connection or cannot resolve api.telegram.org"
+                e is java.net.SocketTimeoutException -> "Connection timed out connecting to Telegram"
+                e.localizedMessage.isNullOrBlank() -> "Network error: ${e.javaClass.simpleName}"
+                else -> e.localizedMessage ?: "Network error"
+            }
+            AppResult.Error(e, msg)
         }
     }
 }

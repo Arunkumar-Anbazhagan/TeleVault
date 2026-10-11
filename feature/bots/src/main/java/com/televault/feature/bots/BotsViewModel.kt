@@ -63,7 +63,7 @@ class BotsViewModel @Inject constructor(
         _isAdding.value = true
         _addError.value = null
 
-        viewModelScope.launch {
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             val supergroup = preferencesDataSource.preferencesFlow.first().supergroupChatId
             when (val res = botPoolManager.validateAndAddBot(cleanToken, supergroup)) {
                 is AppResult.Success -> {
@@ -84,7 +84,7 @@ class BotsViewModel @Inject constructor(
         val supergroup = uiState.value.supergroupId
         if (supergroup.isBlank()) return
         _isRefreshing.value = true
-        viewModelScope.launch {
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             botPoolManager.refreshBotRights(supergroup)
             _isRefreshing.value = false
         }

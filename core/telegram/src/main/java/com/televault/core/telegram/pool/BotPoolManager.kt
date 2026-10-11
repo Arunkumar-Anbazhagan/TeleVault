@@ -29,11 +29,11 @@ class BotPoolManager @Inject constructor(
      * Validates a bot token with getMe and verifies admin rights in the target supergroup.
      */
     suspend fun validateAndAddBot(token: String, targetSupergroupId: String): AppResult<BotEntity> {
-        val cleanToken = token.trim()
+        val cleanToken = TelegramApiClient.sanitizeToken(token)
         val meResult = apiClient.getMe(cleanToken)
         if (meResult !is AppResult.Success) {
             val err = (meResult as AppResult.Error).message
-            return AppResult.Error(IllegalArgumentException(err), "Failed to validate token: $err")
+            return AppResult.Error(IllegalArgumentException(err), err)
         }
 
         val user = meResult.data
@@ -41,8 +41,9 @@ class BotPoolManager @Inject constructor(
         var canManageTopics = false
         var canPin = false
 
-        if (targetSupergroupId.isNotBlank()) {
-            val memberResult = apiClient.getChatMember(cleanToken, targetSupergroupId, user.id)
+        val cleanSupergroup = targetSupergroupId.trim().replace("\"", "").replace("'", "")
+        if (cleanSupergroup.isNotBlank()) {
+            val memberResult = apiClient.getChatMember(cleanToken, cleanSupergroup, user.id)
             if (memberResult is AppResult.Success) {
                 val member = memberResult.data
                 canPost = member.hasPostPermission

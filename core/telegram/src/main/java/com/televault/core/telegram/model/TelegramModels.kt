@@ -19,6 +19,14 @@ data class ResponseParameters(
 )
 
 @Serializable
+data class TelegramErrorResponse(
+    val ok: Boolean = false,
+    @SerialName("error_code") val errorCode: Int? = null,
+    val description: String? = null,
+    val parameters: ResponseParameters? = null
+)
+
+@Serializable
 data class TelegramUser(
     val id: Long,
     @SerialName("is_bot") val isBot: Boolean = true,

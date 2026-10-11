@@ -149,4 +149,34 @@ class TelegramApiClientTest {
         assertTrue(error.exception is TelegramRateLimitException)
         assertEquals(8, (error.exception as TelegramRateLimitException).retryAfterSeconds)
     }
+
+    @Test
+    fun testTokenSanitization() {
+        assertEquals("123456:ABC-DEF", TelegramApiClient.sanitizeToken("123456:ABC-DEF"))
+        assertEquals("123456:ABC-DEF", TelegramApiClient.sanitizeToken("bot123456:ABC-DEF"))
+        assertEquals("123456:ABC-DEF", TelegramApiClient.sanitizeToken("  bot123456:ABC-DEF \r\n"))
+        assertEquals("123456:ABC-DEF", TelegramApiClient.sanitizeToken("\"123456:ABC-DEF\""))
+        assertEquals("123456:ABC-DEF", TelegramApiClient.sanitizeToken("https://api.telegram.org/bot123456:ABC-DEF/getMe"))
+        assertTrue(TelegramApiClient.isValidTokenFormat("123456:ABC-DEF-GHIJKL"))
+        assertTrue(!TelegramApiClient.isValidTokenFormat("invalid_token"))
+    }
+
+    @Test
+    fun testUnauthorized401Handling() = runBlocking {
+        val errorJson = """
+            {
+                "ok": false,
+                "error_code": 401,
+                "description": "Unauthorized"
+            }
+        """.trimIndent()
+
+        mockWebServer.enqueue(MockResponse().setResponseCode(401).setBody(errorJson))
+
+        val result = apiClient.getMe("123456:ABC-DEF")
+
+        assertTrue(result is AppResult.Error)
+        val error = result as AppResult.Error
+        assertTrue(error.message.contains("401") || error.message.contains("Unauthorized"))
+    }
 }

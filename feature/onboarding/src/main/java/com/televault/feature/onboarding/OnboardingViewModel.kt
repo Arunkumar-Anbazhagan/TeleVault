@@ -50,12 +50,13 @@ class OnboardingViewModel @Inject constructor(
 
         _uiState.value = _uiState.value.copy(isValidating = true, validationError = null)
 
-        viewModelScope.launch {
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             when (val result = botPoolManager.validateAndAddBot(token, supergroup)) {
                 is AppResult.Success -> {
                     _uiState.value = _uiState.value.copy(
                         isValidating = false,
                         validatedBot = result.data,
+                        botToken = result.data.token,
                         validationError = null
                     )
                 }
