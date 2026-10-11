@@ -205,4 +205,57 @@ class TelegramApiClientTest {
         assertEquals("POST", recordedRequest.method)
         assertTrue(recordedRequest.path!!.contains("/sendMessage"))
     }
+
+    @Test
+    fun testSendPhotoSuccess() = runBlocking {
+        val jsonResponse = """
+            {
+                "ok": true,
+                "result": {
+                    "message_id": 888,
+                    "date": 1728691200,
+                    "photo": [
+                        {
+                            "file_id": "photo_small",
+                            "file_unique_id": "u1",
+                            "width": 320,
+                            "height": 240,
+                            "file_size": 1024
+                        },
+                        {
+                            "file_id": "photo_large",
+                            "file_unique_id": "u2",
+                            "width": 1280,
+                            "height": 960,
+                            "file_size": 20485
+                        }
+                    ]
+                }
+            }
+        """.trimIndent()
+
+        mockWebServer.enqueue(MockResponse().setResponseCode(200).setBody(jsonResponse))
+
+        val photoData = "Dummy JPEG binary".toByteArray()
+        val result = apiClient.sendPhoto(
+            botToken = "123456:ABC-DEF",
+            chatId = "-1001234567890",
+            messageThreadId = 42L,
+            inputStreamProvider = { ByteArrayInputStream(photoData) },
+            contentLength = photoData.size.toLong(),
+            fileName = "photo.jpg",
+            caption = "<b>Preview Photo</b>",
+            replyToMessageId = 123L
+        )
+
+        assertTrue(result is AppResult.Success)
+        val msg = (result as AppResult.Success).data
+        assertEquals(888L, msg.messageId)
+        assertEquals(2, msg.photo?.size)
+        assertEquals("photo_large", msg.photo?.last()?.fileId)
+
+        val recordedRequest = mockWebServer.takeRequest()
+        assertEquals("POST", recordedRequest.method)
+        assertTrue(recordedRequest.path!!.contains("/sendPhoto"))
+    }
 }

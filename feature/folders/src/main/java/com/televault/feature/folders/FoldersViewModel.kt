@@ -19,6 +19,7 @@ import com.televault.core.data.database.entity.QueueItemEntity
 import com.televault.core.data.database.entity.RuleEntity
 import com.televault.core.data.datastore.TeleVaultPreferencesDataSource
 import com.televault.core.media.scanner.MediaScanner
+import com.televault.core.work.engine.MultiBotUploadEngine
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -48,7 +49,8 @@ class FoldersViewModel @Inject constructor(
     private val mediaFileDao: MediaFileDao,
     private val queueDao: QueueDao,
     private val mediaScanner: MediaScanner,
-    private val preferencesDataSource: TeleVaultPreferencesDataSource
+    private val preferencesDataSource: TeleVaultPreferencesDataSource,
+    private val uploadEngine: MultiBotUploadEngine
 ) : ViewModel() {
 
     private val _testFilePath = MutableStateFlow("DCIM/Screenshots/Screenshot_20261012_test.png")
@@ -183,6 +185,9 @@ class FoldersViewModel @Inject constructor(
                     )
                 }
                 StructuredLogger.i("FoldersViewModel", "Scan completed. Enqueued ${newFiles.size} new items.")
+                if (newFiles.isNotEmpty()) {
+                    uploadEngine.start()
+                }
             } catch (e: Exception) {
                 StructuredLogger.e("FoldersViewModel", "Scan error: ${e.message}", e)
             } finally {

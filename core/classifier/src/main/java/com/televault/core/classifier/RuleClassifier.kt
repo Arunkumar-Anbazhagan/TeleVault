@@ -28,16 +28,25 @@ object RuleClassifier {
             priority = 20,
             name = "Screenshots",
             pathPattern = "(?i).*screenshots.*",
-            filenamePattern = "Screenshot_*",
+            filenamePattern = null,
             destinationTopic = "Screenshots",
             destinationType = DestinationType.TELEGRAM_TOPIC
         ),
         RuleEntity(
             priority = 30,
             name = "Camera",
-            pathPattern = "(?i).*(dcim/camera|dcim/100media).*",
-            filenamePattern = "IMG_*",
+            pathPattern = "(?i).*(dcim/camera|dcim/100media|dcim/100andro).*",
+            filenamePattern = null,
             destinationTopic = "Camera",
+            destinationType = DestinationType.TELEGRAM_TOPIC
+        ),
+        RuleEntity(
+            priority = 35,
+            name = "Photos",
+            pathPattern = "(?i).*(dcim|pictures|photos).*",
+            filenamePattern = null,
+            mimeTypePattern = "(?i)image/.*",
+            destinationTopic = "Photos",
             destinationType = DestinationType.TELEGRAM_TOPIC
         ),
         RuleEntity(
@@ -94,12 +103,13 @@ object RuleClassifier {
             )
         }
 
-        // Default fallback topic
+        // Default fallback topic (never "General" as Telegram Bot API rejects createForumTopic("General"))
         val defaultTopic = when {
             file.mimeType.startsWith("video/") -> "Videos"
             file.relativePath.contains("Screenshot", ignoreCase = true) || file.fileName.contains("Screenshot", ignoreCase = true) -> "Screenshots"
-            file.relativePath.contains("Camera", ignoreCase = true) || file.fileName.startsWith("IMG_", ignoreCase = true) -> "Camera"
-            else -> "General"
+            file.relativePath.contains("Camera", ignoreCase = true) || file.fileName.startsWith("IMG_", ignoreCase = true) || file.fileName.startsWith("PXL_", ignoreCase = true) -> "Camera"
+            file.mimeType.startsWith("image/") -> "Photos"
+            else -> "Files"
         }
 
         return ClassificationResult(

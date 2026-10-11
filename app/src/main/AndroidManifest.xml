@@ -44,7 +44,7 @@
         </activity>
 
         <service
-            android:name="com.televault.core.work.UploadForegroundService"
+            android:name="com.televault.core.work.service.UploadForegroundService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 

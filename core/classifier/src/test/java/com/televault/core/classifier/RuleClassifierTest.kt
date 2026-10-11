@@ -96,6 +96,17 @@ class RuleClassifierTest {
         assertEquals("Receipt", result.smartTag)
     }
 
+    @Test
+    fun testDefaultFallbackForImageIsPhotos() {
+        val genericImage = createDummyFile(
+            name = "unknown_artwork.png",
+            path = "OtherFolder/unknown_artwork.png",
+            mime = "image/png"
+        )
+        val result = RuleClassifier.classify(genericImage, emptyList())
+        assertEquals("Photos", result.destinationTopic)
+    }
+
     private fun createDummyFile(name: String, path: String, mime: String): MediaFileEntity {
         return MediaFileEntity(
             id = "test-id",

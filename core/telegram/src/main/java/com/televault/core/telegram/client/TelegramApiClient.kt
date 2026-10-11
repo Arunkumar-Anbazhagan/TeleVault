@@ -13,6 +13,7 @@ import com.televault.core.telegram.util.StreamingRequestBody
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -187,6 +188,7 @@ class TelegramApiClient @Inject constructor(
         mimeType: String,
         caption: String?,
         replyToMessageId: Long? = null,
+        thumbnailBytes: ByteArray? = null,
         onProgress: ((bytesUploaded: Long, totalBytes: Long) -> Unit)? = null
     ): AppResult<TelegramMessage> {
         val cleanChatId = TelegramChatIdHelper.sanitizeChatId(chatId)
@@ -205,6 +207,11 @@ class TelegramApiClient @Inject constructor(
 
         if (replyToMessageId != null && replyToMessageId > 0) {
             multipartBuilder.addFormDataPart("reply_to_message_id", replyToMessageId.toString())
+        }
+
+        if (thumbnailBytes != null && thumbnailBytes.isNotEmpty()) {
+            val thumbBody = thumbnailBytes.toRequestBody("image/jpeg".toMediaTypeOrNull())
+            multipartBuilder.addFormDataPart("thumbnail", "thumb.jpg", thumbBody)
         }
 
         val streamingBody = StreamingRequestBody(
@@ -234,6 +241,7 @@ class TelegramApiClient @Inject constructor(
         contentLength: Long,
         fileName: String,
         caption: String?,
+        replyToMessageId: Long? = null,
         onProgress: ((bytesUploaded: Long, totalBytes: Long) -> Unit)? = null
     ): AppResult<TelegramMessage> {
         val cleanChatId = TelegramChatIdHelper.sanitizeChatId(chatId)
@@ -248,6 +256,10 @@ class TelegramApiClient @Inject constructor(
         if (!caption.isNullOrBlank()) {
             multipartBuilder.addFormDataPart("caption", caption)
             multipartBuilder.addFormDataPart("parse_mode", "HTML")
+        }
+
+        if (replyToMessageId != null && replyToMessageId > 0) {
+            multipartBuilder.addFormDataPart("reply_to_message_id", replyToMessageId.toString())
         }
 
         val streamingBody = StreamingRequestBody(
