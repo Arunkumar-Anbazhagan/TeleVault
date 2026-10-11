@@ -3,6 +3,7 @@ package com.televault.core.telegram.pool
 import com.televault.core.common.model.AppResult
 import com.televault.core.common.model.BotStatus
 import com.televault.core.common.util.StructuredLogger
+import com.televault.core.common.util.TelegramChatIdHelper
 import com.televault.core.data.database.dao.BotDao
 import com.televault.core.data.database.entity.BotEntity
 import com.televault.core.telegram.client.TelegramApiClient
@@ -26,10 +27,55 @@ class BotPoolManager @Inject constructor(
     val activeBotCountFlow: Flow<Int> = botDao.getActiveBotCountFlow()
 
     /**
+     * Sends a real test message to the supergroup to verify bot admin posting rights and Chat ID accuracy.
+     */
+    suspend fun testGroupConnection(token: String, targetSupergroupId: String): AppResult<String> {
+        val cleanToken = TelegramApiClient.sanitizeToken(token)
+        val cleanChatId = TelegramChatIdHelper.sanitizeChatId(targetSupergroupId)
+
+        if (cleanToken.isBlank()) {
+            return AppResult.Error(IllegalArgumentException("Bot token is empty"), "Please enter a bot token")
+        }
+        if (cleanChatId.isBlank()) {
+            return AppResult.Error(IllegalArgumentException("Chat ID is empty"), "Please enter a supergroup chat ID (starts with -100)")
+        }
+
+        val meResult = apiClient.getMe(cleanToken)
+        if (meResult !is AppResult.Success) {
+            val err = (meResult as AppResult.Error).message
+            return AppResult.Error(IllegalArgumentException(err), "Failed to connect bot: $err")
+        }
+
+        val botUser = meResult.data
+        val testText = "🚀 <b>TeleVault Connected!</b>\n\n" +
+                "Successfully linked supergroup <code>$cleanChatId</code> to TeleVault.\n" +
+                "Bot: @${botUser.username ?: botUser.firstName}\n" +
+                "Status: Active & ready for parallel uploads."
+
+        val sendResult = apiClient.sendMessage(cleanToken, cleanChatId, testText)
+        return when (sendResult) {
+            is AppResult.Success -> {
+                StructuredLogger.i("BotPoolManager", "Test message successfully posted to $cleanChatId")
+                AppResult.Success("Test message delivered to group! (Msg ID: ${sendResult.data.messageId})")
+            }
+            is AppResult.Error -> {
+                StructuredLogger.e("BotPoolManager", "Test message failed: ${sendResult.message}")
+                AppResult.Error(
+                    sendResult.exception,
+                    "Failed to send test message: ${sendResult.message}. Ensure the bot is added as an Administrator with 'Post Messages' rights and Chat ID begins with -100."
+                )
+            }
+            is AppResult.Loading -> AppResult.Loading
+        }
+    }
+
+    /**
      * Validates a bot token with getMe and verifies admin rights in the target supergroup.
      */
     suspend fun validateAndAddBot(token: String, targetSupergroupId: String): AppResult<BotEntity> {
         val cleanToken = TelegramApiClient.sanitizeToken(token)
+        val cleanSupergroup = TelegramChatIdHelper.sanitizeChatId(targetSupergroupId)
+
         val meResult = apiClient.getMe(cleanToken)
         if (meResult !is AppResult.Success) {
             val err = (meResult as AppResult.Error).message
@@ -41,7 +87,6 @@ class BotPoolManager @Inject constructor(
         var canManageTopics = false
         var canPin = false
 
-        val cleanSupergroup = targetSupergroupId.trim().replace("\"", "").replace("'", "")
         if (cleanSupergroup.isNotBlank()) {
             val memberResult = apiClient.getChatMember(cleanToken, cleanSupergroup, user.id)
             if (memberResult is AppResult.Success) {
@@ -50,7 +95,7 @@ class BotPoolManager @Inject constructor(
                 canManageTopics = member.hasTopicPermission
                 canPin = member.hasPinPermission
             } else {
-                StructuredLogger.w("BotPoolManager", "Could not verify admin status for bot ${user.id} in group $targetSupergroupId")
+                StructuredLogger.w("BotPoolManager", "Could not verify admin status for bot ${user.id} in group $cleanSupergroup")
             }
         }
 

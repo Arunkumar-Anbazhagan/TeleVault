@@ -226,6 +226,41 @@ fun OnboardingScreen(
                         }
                     }
 
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    OutlinedButton(
+                        onClick = viewModel::testConnection,
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = !uiState.isTestingConnection && uiState.botToken.isNotBlank() && uiState.supergroupId.isNotBlank()
+                    ) {
+                        if (uiState.isTestingConnection) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Sending test message...")
+                        } else {
+                            Text("Send Test Message to Group 🚀")
+                        }
+                    }
+
+                    if (uiState.testResult != null) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = "✓ " + uiState.testResult!!,
+                            color = MaterialTheme.colorScheme.primary,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    if (uiState.testError != null) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = uiState.testError!!,
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+
                     if (uiState.validatedBot != null) {
                         Spacer(modifier = Modifier.height(12.dp))
                         Row(

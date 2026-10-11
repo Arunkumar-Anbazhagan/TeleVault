@@ -179,4 +179,30 @@ class TelegramApiClientTest {
         val error = result as AppResult.Error
         assertTrue(error.message.contains("401") || error.message.contains("Unauthorized"))
     }
+
+    @Test
+    fun testSendMessageSuccess() = runBlocking {
+        val jsonResponse = """
+            {
+                "ok": true,
+                "result": {
+                    "message_id": 555,
+                    "date": 1728691200,
+                    "text": "TeleVault Connected!"
+                }
+            }
+        """.trimIndent()
+
+        mockWebServer.enqueue(MockResponse().setResponseCode(200).setBody(jsonResponse))
+
+        val result = apiClient.sendMessage("123456:ABC-DEF", "-1001234567890", "TeleVault Connected!")
+
+        assertTrue(result is AppResult.Success)
+        val msg = (result as AppResult.Success).data
+        assertEquals(555L, msg.messageId)
+
+        val recordedRequest = mockWebServer.takeRequest()
+        assertEquals("POST", recordedRequest.method)
+        assertTrue(recordedRequest.path!!.contains("/sendMessage"))
+    }
 }

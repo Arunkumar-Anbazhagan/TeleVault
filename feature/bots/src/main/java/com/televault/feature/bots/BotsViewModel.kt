@@ -64,7 +64,9 @@ class BotsViewModel @Inject constructor(
         _addError.value = null
 
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            val supergroup = preferencesDataSource.preferencesFlow.first().supergroupChatId
+            val supergroup = com.televault.core.common.util.TelegramChatIdHelper.sanitizeChatId(
+                preferencesDataSource.preferencesFlow.first().supergroupChatId
+            )
             when (val res = botPoolManager.validateAndAddBot(cleanToken, supergroup)) {
                 is AppResult.Success -> {
                     _isAdding.value = false
@@ -80,8 +82,23 @@ class BotsViewModel @Inject constructor(
         }
     }
 
+    fun testBot(botToken: String, onResult: (String) -> Unit, onError: (String) -> Unit) {
+        val supergroup = com.televault.core.common.util.TelegramChatIdHelper.sanitizeChatId(uiState.value.supergroupId)
+        if (supergroup.isBlank()) {
+            onError("Supergroup Chat ID is not configured (must begin with -100)")
+            return
+        }
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            when (val res = botPoolManager.testGroupConnection(botToken, supergroup)) {
+                is AppResult.Success -> onResult(res.data)
+                is AppResult.Error -> onError(res.message)
+                is AppResult.Loading -> Unit
+            }
+        }
+    }
+
     fun refreshRights() {
-        val supergroup = uiState.value.supergroupId
+        val supergroup = com.televault.core.common.util.TelegramChatIdHelper.sanitizeChatId(uiState.value.supergroupId)
         if (supergroup.isBlank()) return
         _isRefreshing.value = true
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {

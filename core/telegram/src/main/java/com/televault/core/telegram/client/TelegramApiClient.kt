@@ -2,6 +2,7 @@ package com.televault.core.telegram.client
 
 import com.televault.core.common.model.AppResult
 import com.televault.core.common.util.StructuredLogger
+import com.televault.core.common.util.TelegramChatIdHelper
 import com.televault.core.telegram.model.ForumTopic
 import com.televault.core.telegram.model.TelegramChatMember
 import com.televault.core.telegram.model.TelegramErrorResponse
@@ -101,35 +102,78 @@ class TelegramApiClient @Inject constructor(
     }
 
     suspend fun getChatMember(botToken: String, chatId: String, userId: Long): AppResult<TelegramChatMember> {
-        val url = getEndpoint(botToken, "getChatMember?chat_id=$chatId&user_id=$userId")
+        val cleanChatId = TelegramChatIdHelper.sanitizeChatId(chatId)
+        val url = getEndpoint(botToken, "getChatMember?chat_id=$cleanChatId&user_id=$userId")
         val request = Request.Builder().url(url).get().build()
         return executeCall(request) { body ->
-            json.decodeFromString<TelegramResponse<TelegramChatMember>>(body).result
-                ?: throw IllegalStateException("Empty chat member result")
+            val parsed = json.decodeFromString<TelegramResponse<TelegramChatMember>>(body)
+            if (!parsed.ok || parsed.result == null) {
+                throw TelegramApiException(parsed.errorCode ?: 400, parsed.description ?: "Empty chat member result")
+            }
+            parsed.result
         }
     }
 
     suspend fun getChatAdministrators(botToken: String, chatId: String): AppResult<List<TelegramChatMember>> {
-        val url = getEndpoint(botToken, "getChatAdministrators?chat_id=$chatId")
+        val cleanChatId = TelegramChatIdHelper.sanitizeChatId(chatId)
+        val url = getEndpoint(botToken, "getChatAdministrators?chat_id=$cleanChatId")
         val request = Request.Builder().url(url).get().build()
         return executeCall(request) { body ->
-            json.decodeFromString<TelegramResponse<List<TelegramChatMember>>>(body).result
-                ?: emptyList()
+            val parsed = json.decodeFromString<TelegramResponse<List<TelegramChatMember>>>(body)
+            if (!parsed.ok) {
+                throw TelegramApiException(parsed.errorCode ?: 400, parsed.description ?: "Failed to get administrators")
+            }
+            parsed.result ?: emptyList()
+        }
+    }
+
+    suspend fun sendMessage(
+        botToken: String,
+        chatId: String,
+        text: String,
+        messageThreadId: Long? = null,
+        parseMode: String? = "HTML"
+    ): AppResult<TelegramMessage> {
+        val cleanChatId = TelegramChatIdHelper.sanitizeChatId(chatId)
+        val url = getEndpoint(botToken, "sendMessage")
+        val multipartBuilder = MultipartBody.Builder().setType(MultipartBody.FORM)
+            .addFormDataPart("chat_id", cleanChatId)
+            .addFormDataPart("text", text)
+
+        if (messageThreadId != null && messageThreadId > 0) {
+            multipartBuilder.addFormDataPart("message_thread_id", messageThreadId.toString())
+        }
+
+        if (!parseMode.isNullOrBlank()) {
+            multipartBuilder.addFormDataPart("parse_mode", parseMode)
+        }
+
+        val request = Request.Builder().url(url).post(multipartBuilder.build()).build()
+        return executeCall(request) { body ->
+            val parsed = json.decodeFromString<TelegramResponse<TelegramMessage>>(body)
+            if (!parsed.ok || parsed.result == null) {
+                throw TelegramApiException(parsed.errorCode ?: 400, parsed.description ?: "Empty sendMessage result")
+            }
+            parsed.result
         }
     }
 
     suspend fun createForumTopic(botToken: String, chatId: String, name: String): AppResult<ForumTopic> {
+        val cleanChatId = TelegramChatIdHelper.sanitizeChatId(chatId)
         val url = getEndpoint(botToken, "createForumTopic")
         val multipart = MultipartBody.Builder()
             .setType(MultipartBody.FORM)
-            .addFormDataPart("chat_id", chatId)
+            .addFormDataPart("chat_id", cleanChatId)
             .addFormDataPart("name", name)
             .build()
 
         val request = Request.Builder().url(url).post(multipart).build()
         return executeCall(request) { body ->
-            json.decodeFromString<TelegramResponse<ForumTopic>>(body).result
-                ?: throw IllegalStateException("Empty forum topic result")
+            val parsed = json.decodeFromString<TelegramResponse<ForumTopic>>(body)
+            if (!parsed.ok || parsed.result == null) {
+                throw TelegramApiException(parsed.errorCode ?: 400, parsed.description ?: "Empty forum topic result")
+            }
+            parsed.result
         }
     }
 
@@ -145,9 +189,10 @@ class TelegramApiClient @Inject constructor(
         replyToMessageId: Long? = null,
         onProgress: ((bytesUploaded: Long, totalBytes: Long) -> Unit)? = null
     ): AppResult<TelegramMessage> {
+        val cleanChatId = TelegramChatIdHelper.sanitizeChatId(chatId)
         val url = getEndpoint(botToken, "sendDocument")
         val multipartBuilder = MultipartBody.Builder().setType(MultipartBody.FORM)
-            .addFormDataPart("chat_id", chatId)
+            .addFormDataPart("chat_id", cleanChatId)
 
         if (messageThreadId != null && messageThreadId > 0) {
             multipartBuilder.addFormDataPart("message_thread_id", messageThreadId.toString())
@@ -173,8 +218,11 @@ class TelegramApiClient @Inject constructor(
 
         val request = Request.Builder().url(url).post(multipartBuilder.build()).build()
         return executeCall(request) { body ->
-            json.decodeFromString<TelegramResponse<TelegramMessage>>(body).result
-                ?: throw IllegalStateException("Empty sendDocument result")
+            val parsed = json.decodeFromString<TelegramResponse<TelegramMessage>>(body)
+            if (!parsed.ok || parsed.result == null) {
+                throw TelegramApiException(parsed.errorCode ?: 400, parsed.description ?: "Empty sendDocument result")
+            }
+            parsed.result
         }
     }
 
@@ -188,9 +236,10 @@ class TelegramApiClient @Inject constructor(
         caption: String?,
         onProgress: ((bytesUploaded: Long, totalBytes: Long) -> Unit)? = null
     ): AppResult<TelegramMessage> {
+        val cleanChatId = TelegramChatIdHelper.sanitizeChatId(chatId)
         val url = getEndpoint(botToken, "sendPhoto")
         val multipartBuilder = MultipartBody.Builder().setType(MultipartBody.FORM)
-            .addFormDataPart("chat_id", chatId)
+            .addFormDataPart("chat_id", cleanChatId)
 
         if (messageThreadId != null && messageThreadId > 0) {
             multipartBuilder.addFormDataPart("message_thread_id", messageThreadId.toString())
@@ -212,8 +261,11 @@ class TelegramApiClient @Inject constructor(
 
         val request = Request.Builder().url(url).post(multipartBuilder.build()).build()
         return executeCall(request) { body ->
-            json.decodeFromString<TelegramResponse<TelegramMessage>>(body).result
-                ?: throw IllegalStateException("Empty sendPhoto result")
+            val parsed = json.decodeFromString<TelegramResponse<TelegramMessage>>(body)
+            if (!parsed.ok || parsed.result == null) {
+                throw TelegramApiException(parsed.errorCode ?: 400, parsed.description ?: "Empty sendPhoto result")
+            }
+            parsed.result
         }
     }
 
@@ -223,16 +275,21 @@ class TelegramApiClient @Inject constructor(
         messageId: Long,
         disableNotification: Boolean = true
     ): AppResult<Boolean> {
+        val cleanChatId = TelegramChatIdHelper.sanitizeChatId(chatId)
         val url = getEndpoint(botToken, "pinChatMessage")
         val multipart = MultipartBody.Builder().setType(MultipartBody.FORM)
-            .addFormDataPart("chat_id", chatId)
+            .addFormDataPart("chat_id", cleanChatId)
             .addFormDataPart("message_id", messageId.toString())
             .addFormDataPart("disable_notification", disableNotification.toString())
             .build()
 
         val request = Request.Builder().url(url).post(multipart).build()
         return executeCall(request) { body ->
-            json.decodeFromString<TelegramResponse<Boolean>>(body).result ?: true
+            val parsed = json.decodeFromString<TelegramResponse<Boolean>>(body)
+            if (!parsed.ok) {
+                throw TelegramApiException(parsed.errorCode ?: 400, parsed.description ?: "Failed to pin message")
+            }
+            parsed.result ?: true
         }
     }
 
@@ -241,15 +298,20 @@ class TelegramApiClient @Inject constructor(
         chatId: String,
         messageId: Long
     ): AppResult<Boolean> {
+        val cleanChatId = TelegramChatIdHelper.sanitizeChatId(chatId)
         val url = getEndpoint(botToken, "unpinChatMessage")
         val multipart = MultipartBody.Builder().setType(MultipartBody.FORM)
-            .addFormDataPart("chat_id", chatId)
+            .addFormDataPart("chat_id", cleanChatId)
             .addFormDataPart("message_id", messageId.toString())
             .build()
 
         val request = Request.Builder().url(url).post(multipart).build()
         return executeCall(request) { body ->
-            json.decodeFromString<TelegramResponse<Boolean>>(body).result ?: true
+            val parsed = json.decodeFromString<TelegramResponse<Boolean>>(body)
+            if (!parsed.ok) {
+                throw TelegramApiException(parsed.errorCode ?: 400, parsed.description ?: "Failed to unpin message")
+            }
+            parsed.result ?: true
         }
     }
 

@@ -7,6 +7,7 @@ import com.televault.core.common.model.CaptionVariables
 import com.televault.core.common.model.UploadStatus
 import com.televault.core.common.util.CaptionBuilder
 import com.televault.core.common.util.StructuredLogger
+import com.televault.core.common.util.TelegramChatIdHelper
 import com.televault.core.crypto.CryptoManager
 import com.televault.core.data.database.dao.BotDao
 import com.televault.core.data.database.dao.MediaFileDao
@@ -166,10 +167,15 @@ class MultiBotUploadEngine @Inject constructor(
 
     private suspend fun processUploadTask(item: QueueItemEntity, bot: BotEntity) {
         val prefs = preferencesDataSource.preferencesFlow.first()
-        val supergroupId = prefs.supergroupChatId
-        if (supergroupId.isBlank()) {
-            StructuredLogger.e("MultiBotUploadEngine", "Supergroup chat ID is not configured!")
-            queueDao.recordAttempt(item.id, UploadStatus.FAILED, "Supergroup Chat ID missing in settings")
+        val supergroupId = TelegramChatIdHelper.sanitizeChatId(prefs.supergroupChatId)
+        if (supergroupId.isBlank() || !TelegramChatIdHelper.isValidSupergroupId(supergroupId)) {
+            val err = if (supergroupId.isBlank()) {
+                "Supergroup Chat ID is not configured in settings"
+            } else {
+                "Invalid Supergroup ID '$supergroupId'. Telegram supergroup IDs must start with -100 (e.g. -1002458921820)"
+            }
+            StructuredLogger.e("MultiBotUploadEngine", err)
+            queueDao.recordAttempt(item.id, UploadStatus.FAILED, err)
             return
         }
 
@@ -195,7 +201,6 @@ class MultiBotUploadEngine @Inject constructor(
             delay(1000L) // Simulate network upload
             StructuredLogger.i("MultiBotUploadEngine", "[DRY RUN] Simulated upload for ${mediaFile.fileName} to topic '${item.destinationTopic}'")
             queueDao.updateStatus(item.id, UploadStatus.DONE)
-            mediaFileDao.markUploaded(mediaFile.id, System.currentTimeMillis(), 12345L, "dry_run_id")
             return
         }
 
@@ -289,6 +294,7 @@ class MultiBotUploadEngine @Inject constructor(
         when (uploadResult) {
             is AppResult.Success -> {
                 val msg = uploadResult.data
+                val targetChat = msg.chat?.id?.toString() ?: supergroupId
                 queueDao.updateStatus(item.id, UploadStatus.DONE)
                 mediaFileDao.markUploaded(
                     id = mediaFile.id,
@@ -296,13 +302,12 @@ class MultiBotUploadEngine @Inject constructor(
                     msgId = msg.messageId,
                     fileId = msg.document?.fileId
                 )
-                StructuredLogger.i("MultiBotUploadEngine", "Uploaded ${mediaFile.fileName} successfully (Msg ID: ${msg.messageId})")
+                StructuredLogger.i("MultiBotUploadEngine", "Uploaded ${mediaFile.fileName} successfully to chat $targetChat (Msg ID: ${msg.messageId}, Thread ID: ${msg.messageThreadId})")
             }
             is AppResult.Error -> {
                 botPoolManager.handleBotError(bot.id, bot.token, uploadResult.exception)
-                val attemptStatus = if (item.attempts >= 4) UploadStatus.FAILED else UploadStatus.PENDING
-                queueDao.recordAttempt(item.id, attemptStatus, uploadResult.message)
-                StructuredLogger.w("MultiBotUploadEngine", "Upload failed for ${mediaFile.fileName}: ${uploadResult.message}")
+                queueDao.recordAttempt(item.id, UploadStatus.FAILED, uploadResult.message)
+                StructuredLogger.e("MultiBotUploadEngine", "Upload FAILED for ${mediaFile.fileName}: ${uploadResult.message}")
             }
             is AppResult.Loading -> Unit
         }
@@ -316,23 +321,25 @@ class MultiBotUploadEngine @Inject constructor(
     )
 
     private suspend fun resolveForumTopic(botToken: String, supergroupId: String, topicName: String): Long? {
-        val cached = topicCacheDao.getTopic(topicName, supergroupId)
+        val cleanChatId = TelegramChatIdHelper.sanitizeChatId(supergroupId)
+        val cached = topicCacheDao.getTopic(topicName, cleanChatId)
         if (cached != null) return cached.messageThreadId
 
-        val createResult = apiClient.createForumTopic(botToken, supergroupId, topicName)
+        val createResult = apiClient.createForumTopic(botToken, cleanChatId, topicName)
         return if (createResult is AppResult.Success) {
             val newTopic = createResult.data
             topicCacheDao.insertOrUpdate(
                 TopicCacheEntity(
                     topicName = topicName,
                     messageThreadId = newTopic.messageThreadId,
-                    supergroupId = supergroupId
+                    supergroupId = cleanChatId
                 )
             )
-            StructuredLogger.i("MultiBotUploadEngine", "Created new forum topic '$topicName' (Thread ID: ${newTopic.messageThreadId})")
+            StructuredLogger.i("MultiBotUploadEngine", "Created new forum topic '$topicName' in $cleanChatId (Thread ID: ${newTopic.messageThreadId})")
             newTopic.messageThreadId
         } else {
-            StructuredLogger.w("MultiBotUploadEngine", "Could not create forum topic '$topicName', posting to general chat")
+            val err = (createResult as? AppResult.Error)?.message ?: "unknown"
+            StructuredLogger.w("MultiBotUploadEngine", "Could not create forum topic '$topicName' in $cleanChatId ($err). Posting to General chat.")
             null
         }
     }

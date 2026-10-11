@@ -92,7 +92,8 @@ class SettingsViewModel @Inject constructor(
     }
 
     fun setSupergroupId(id: String) {
-        viewModelScope.launch { preferencesDataSource.setSupergroupChatId(id) }
+        val clean = com.televault.core.common.util.TelegramChatIdHelper.sanitizeChatId(id)
+        viewModelScope.launch { preferencesDataSource.setSupergroupChatId(clean) }
     }
 
     fun setCustomBotApiUrl(url: String) {
