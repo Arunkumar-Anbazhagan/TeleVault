@@ -147,6 +147,19 @@ TeleVault provides zero-knowledge client-side encryption:
 - Android device running Android 8.0 (API 26) or higher
 
 ### Build from Command Line
+### Environment Configuration (.env)
+Copy the `.env.example` template to `.env`:
+```bash
+cp .env.example .env
+```
+Configure your optional default bot token, supergroup chat ID, or custom API endpoint:
+```ini
+TELEGRAM_BOT_TOKEN=123456789:ABCdefGhIJKlmNoPQRsTUVwxyZ
+TELEGRAM_SUPERGROUP_ID=-1001234567890
+TELEGRAM_CUSTOM_API_URL=https://api.telegram.org
+```
+
+### Build from Command Line
 ```bash
 # Clone the repository
 git clone https://github.com/your-username/TeleVault.git
@@ -154,18 +167,40 @@ cd TeleVault
 
 # Build the Debug APK
 ./gradlew assembleDebug
+
+# Build the Minified & Shrunk Signed Release APK
+./gradlew assembleRelease
 ```
 
-The compiled APK will be generated at:
-```
-app/build/outputs/apk/debug/app-debug.apk
-```
+The compiled APKs will be located at:
+- **Signed Release APK**: `app/build/outputs/apk/release/app-release.apk`
+- **Debug APK**: `app/build/outputs/apk/debug/app-debug.apk`
 
 ### Install via ADB
 Connect your Android device with USB debugging enabled, then run:
 ```bash
-adb install -r app/build/outputs/apk/debug/app-debug.apk
+adb install -r app/build/outputs/apk/release/app-release.apk
 ```
+
+---
+
+## 🚀 Automated GitHub Tag Releases
+
+A GitHub Actions workflow is pre-configured at [`.github/workflows/release.yml`](.github/workflows/release.yml).
+
+To release a new version of TeleVault:
+1. Create and push a Git version tag (e.g., `v1.0.0`):
+   ```bash
+   git tag v1.0.0
+   git push origin v1.0.0
+   ```
+2. GitHub Actions will automatically:
+   - Run the full unit test suite.
+   - Compile and shrink the signed Release APK using R8.
+   - Generate SHA-256 checksums.
+   - Publish a GitHub Release containing `TeleVault-v1.0.0.apk` and `TeleVault-v1.0.0.apk.sha256`.
+
+You can also trigger releases manually from the GitHub Actions tab via **Run workflow**!
 
 ---
 
