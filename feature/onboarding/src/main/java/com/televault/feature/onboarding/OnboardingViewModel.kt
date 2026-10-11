@@ -1,0 +1,84 @@
+package com.televault.feature.onboarding
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.televault.core.common.model.AppResult
+import com.televault.core.data.database.entity.BotEntity
+import com.televault.core.data.datastore.TeleVaultPreferencesDataSource
+import com.televault.core.telegram.pool.BotPoolManager
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import javax.inject.Inject
+
+data class OnboardingUiState(
+    val supergroupId: String = "",
+    val botToken: String = "",
+    val isValidating: Boolean = false,
+    val validatedBot: BotEntity? = null,
+    val validationError: String? = null,
+    val isCompleted: Boolean = false
+)
+
+@HiltViewModel
+class OnboardingViewModel @Inject constructor(
+    private val preferencesDataSource: TeleVaultPreferencesDataSource,
+    private val botPoolManager: BotPoolManager
+) : ViewModel() {
+
+    private val _uiState = MutableStateFlow(OnboardingUiState())
+    val uiState: StateFlow<OnboardingUiState> = _uiState.asStateFlow()
+
+    fun onSupergroupIdChanged(id: String) {
+        _uiState.value = _uiState.value.copy(supergroupId = id, validationError = null)
+    }
+
+    fun onBotTokenChanged(token: String) {
+        _uiState.value = _uiState.value.copy(botToken = token, validationError = null)
+    }
+
+    fun validateAndAddBot() {
+        val token = _uiState.value.botToken.trim()
+        val supergroup = _uiState.value.supergroupId.trim()
+
+        if (token.isBlank()) {
+            _uiState.value = _uiState.value.copy(validationError = "Please enter a bot token")
+            return
+        }
+
+        _uiState.value = _uiState.value.copy(isValidating = true, validationError = null)
+
+        viewModelScope.launch {
+            when (val result = botPoolManager.validateAndAddBot(token, supergroup)) {
+                is AppResult.Success -> {
+                    _uiState.value = _uiState.value.copy(
+                        isValidating = false,
+                        validatedBot = result.data,
+                        validationError = null
+                    )
+                }
+                is AppResult.Error -> {
+                    _uiState.value = _uiState.value.copy(
+                        isValidating = false,
+                        validationError = result.message
+                    )
+                }
+                is AppResult.Loading -> Unit
+            }
+        }
+    }
+
+    fun completeOnboarding(onSuccess: () -> Unit) {
+        val supergroup = _uiState.value.supergroupId.trim()
+        viewModelScope.launch {
+            if (supergroup.isNotBlank()) {
+                preferencesDataSource.setSupergroupChatId(supergroup)
+            }
+            preferencesDataSource.setOnboardingCompleted(true)
+            _uiState.value = _uiState.value.copy(isCompleted = true)
+            onSuccess()
+        }
+    }
+}

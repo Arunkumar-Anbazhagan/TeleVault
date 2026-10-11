@@ -1,0 +1,80 @@
+package com.televault.core.work.scheduler
+
+import android.content.Context
+import androidx.work.Constraints
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import com.televault.core.common.util.StructuredLogger
+import com.televault.core.data.datastore.UserPreferences
+import com.televault.core.work.worker.ScheduledBackupWorker
+import com.televault.core.work.worker.UploadWorker
+import dagger.hilt.android.qualifiers.ApplicationContext
+import java.util.concurrent.TimeUnit
+import javax.inject.Inject
+import javax.inject.Singleton
+
+@Singleton
+class WorkScheduler @Inject constructor(
+    @ApplicationContext private val context: Context
+) {
+
+    private val workManager = WorkManager.getInstance(context)
+
+    companion object {
+        const val UNIQUE_UPLOAD_WORK = "televault_upload_work"
+        const val UNIQUE_BACKUP_WORK = "televault_periodic_backup_work"
+    }
+
+    fun triggerUploadWork(preferences: UserPreferences) {
+        val constraints = Constraints.Builder().apply {
+            val network = if (preferences.requireWifi) NetworkType.UNMETERED else NetworkType.CONNECTED
+            setRequiredNetworkType(network)
+            if (preferences.requireCharging) {
+                setRequiresCharging(true)
+            }
+        }.build()
+
+        val request = OneTimeWorkRequestBuilder<UploadWorker>()
+            .setConstraints(constraints)
+            .build()
+
+        workManager.enqueueUniqueWork(
+            UNIQUE_UPLOAD_WORK,
+            ExistingWorkPolicy.REPLACE,
+            request
+        )
+        StructuredLogger.i("WorkScheduler", "Enqueued UploadWorker (Wi-Fi only: ${preferences.requireWifi}, Charging only: ${preferences.requireCharging})")
+    }
+
+    fun schedulePeriodicBackups(intervalHours: Long = 6) {
+        val constraints = Constraints.Builder()
+            .setRequiredNetworkType(NetworkType.CONNECTED)
+            .build()
+
+        val request = PeriodicWorkRequestBuilder<ScheduledBackupWorker>(
+            intervalHours,
+            TimeUnit.HOURS
+        )
+        .setConstraints(constraints)
+        .build()
+
+        workManager.enqueueUniquePeriodicWork(
+            UNIQUE_BACKUP_WORK,
+            ExistingPeriodicWorkPolicy.KEEP,
+            request
+        )
+        StructuredLogger.i("WorkScheduler", "Scheduled periodic backup work every $intervalHours hours")
+    }
+
+    fun triggerInstantBackup() {
+        val request = OneTimeWorkRequestBuilder<ScheduledBackupWorker>()
+            .build()
+
+        workManager.enqueue(request)
+        StructuredLogger.i("WorkScheduler", "Enqueued instant backup work")
+    }
+}

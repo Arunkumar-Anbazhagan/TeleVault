@@ -1,0 +1,152 @@
+package com.televault.core.telegram
+
+import com.televault.core.common.model.AppResult
+import com.televault.core.telegram.client.TelegramApiClient
+import com.televault.core.telegram.client.TelegramRateLimitException
+import kotlinx.coroutines.runBlocking
+import okhttp3.OkHttpClient
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import java.io.ByteArrayInputStream
+
+class TelegramApiClientTest {
+
+    private lateinit var mockWebServer: MockWebServer
+    private lateinit var apiClient: TelegramApiClient
+
+    @Before
+    fun setUp() {
+        mockWebServer = MockWebServer()
+        mockWebServer.start()
+
+        apiClient = TelegramApiClient(OkHttpClient())
+        apiClient.setCustomBaseUrl(mockWebServer.url("/").toString().removeSuffix("/"))
+    }
+
+    @After
+    fun tearDown() {
+        mockWebServer.shutdown()
+    }
+
+    @Test
+    fun testGetMeSuccess() = runBlocking {
+        val jsonResponse = """
+            {
+                "ok": true,
+                "result": {
+                    "id": 123456789,
+                    "is_bot": true,
+                    "first_name": "TeleVault Bot",
+                    "username": "televault_bot"
+                }
+            }
+        """.trimIndent()
+
+        mockWebServer.enqueue(MockResponse().setResponseCode(200).setBody(jsonResponse))
+
+        val result = apiClient.getMe("123456:ABC-DEF")
+
+        assertTrue(result is AppResult.Success)
+        val user = (result as AppResult.Success).data
+        assertEquals(123456789L, user.id)
+        assertEquals("televault_bot", user.username)
+        assertEquals("TeleVault Bot", user.firstName)
+    }
+
+    @Test
+    fun testCreateForumTopicSuccess() = runBlocking {
+        val jsonResponse = """
+            {
+                "ok": true,
+                "result": {
+                    "message_thread_id": 42,
+                    "name": "Screenshots · Tech"
+                }
+            }
+        """.trimIndent()
+
+        mockWebServer.enqueue(MockResponse().setResponseCode(200).setBody(jsonResponse))
+
+        val result = apiClient.createForumTopic("123456:ABC-DEF", "-1001234567890", "Screenshots · Tech")
+
+        assertTrue(result is AppResult.Success)
+        val topic = (result as AppResult.Success).data
+        assertEquals(42L, topic.messageThreadId)
+        assertEquals("Screenshots · Tech", topic.name)
+    }
+
+    @Test
+    fun testSendDocumentStreamingUpload() = runBlocking {
+        val jsonResponse = """
+            {
+                "ok": true,
+                "result": {
+                    "message_id": 999,
+                    "date": 1728691200,
+                    "document": {
+                        "file_id": "file_xyz_123",
+                        "file_unique_id": "uniq_xyz",
+                        "file_name": "test_photo.jpg",
+                        "file_size": 1024
+                    }
+                }
+            }
+        """.trimIndent()
+
+        mockWebServer.enqueue(MockResponse().setResponseCode(200).setBody(jsonResponse))
+
+        val fileData = "Binary dummy content for upload".toByteArray()
+        var progressReported = 0L
+
+        val result = apiClient.sendDocument(
+            botToken = "123456:ABC-DEF",
+            chatId = "-1001234567890",
+            messageThreadId = 42L,
+            inputStreamProvider = { ByteArrayInputStream(fileData) },
+            contentLength = fileData.size.toLong(),
+            fileName = "test_photo.jpg",
+            mimeType = "image/jpeg",
+            caption = "<b>File uploaded</b>",
+            onProgress = { uploaded, _ -> progressReported = uploaded }
+        )
+
+        assertTrue(result is AppResult.Success)
+        val message = (result as AppResult.Success).data
+        assertEquals(999L, message.messageId)
+        assertEquals("file_xyz_123", message.document?.fileId)
+        assertEquals(fileData.size.toLong(), progressReported)
+
+        val recordedRequest = mockWebServer.takeRequest()
+        assertEquals("POST", recordedRequest.method)
+        assertTrue(recordedRequest.path!!.contains("/bot123456:ABC-DEF/sendDocument"))
+        assertTrue(recordedRequest.headers["Content-Type"]!!.contains("multipart/form-data"))
+    }
+
+    @Test
+    fun testRateLimit429Handling() = runBlocking {
+        val errorJson = """
+            {
+                "ok": false,
+                "error_code": 429,
+                "description": "Too Many Requests: retry after 8",
+                "parameters": {
+                    "retry_after": 8
+                }
+            }
+        """.trimIndent()
+
+        mockWebServer.enqueue(MockResponse().setResponseCode(429).setBody(errorJson))
+
+        val result = apiClient.getMe("123456:ABC-DEF")
+
+        assertTrue(result is AppResult.Error)
+        val error = result as AppResult.Error
+        assertTrue(error.exception is TelegramRateLimitException)
+        assertEquals(8, (error.exception as TelegramRateLimitException).retryAfterSeconds)
+    }
+}
