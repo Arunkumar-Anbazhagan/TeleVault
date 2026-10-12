@@ -12,7 +12,7 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 @Singleton
-class TdlibUploadEngine @Inject constructor(
+open class TdlibUploadEngine @Inject constructor(
     private val clientManager: TdLibClientManager
 ) {
 
@@ -28,7 +28,7 @@ class TdlibUploadEngine @Inject constructor(
      * @param caption Rich HTML caption formatted according to TeleVault caption schema
      * @param onProgress Callback invoked on upload progress with (uploadedBytes, totalBytes)
      */
-    suspend fun uploadDocument(
+    open suspend fun uploadDocument(
         chatId: Long,
         messageThreadId: Long? = null,
         filePath: String,

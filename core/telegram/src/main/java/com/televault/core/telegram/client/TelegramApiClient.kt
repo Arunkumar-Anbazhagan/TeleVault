@@ -24,7 +24,7 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 @Singleton
-class TelegramApiClient @Inject constructor(
+open class TelegramApiClient @Inject constructor(
     private val okHttpClient: OkHttpClient
 ) {
 
@@ -80,7 +80,7 @@ class TelegramApiClient @Inject constructor(
         return "$base/bot$clean/$method"
     }
 
-    suspend fun getMe(botToken: String): AppResult<TelegramUser> {
+    open suspend fun getMe(botToken: String): AppResult<TelegramUser> {
         val cleanToken = sanitizeToken(botToken)
         if (!isValidTokenFormat(cleanToken)) {
             return AppResult.Error(
@@ -178,7 +178,7 @@ class TelegramApiClient @Inject constructor(
         }
     }
 
-    suspend fun sendDocument(
+    open suspend fun sendDocument(
         botToken: String,
         chatId: String,
         messageThreadId: Long?,
@@ -233,7 +233,7 @@ class TelegramApiClient @Inject constructor(
         }
     }
 
-    suspend fun sendPhoto(
+    open suspend fun sendPhoto(
         botToken: String,
         chatId: String,
         messageThreadId: Long?,

@@ -21,9 +21,17 @@ import javax.inject.Singleton
 import kotlin.coroutines.resume
 
 @Singleton
-open class TdLibClientManager @Inject constructor(
-    @ApplicationContext private val context: Context? = null
-) {
+open class TdLibClientManager {
+    private var context: Context? = null
+
+    @Inject
+    constructor(@ApplicationContext context: Context) {
+        this.context = context
+    }
+
+    constructor() {
+        this.context = null
+    }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var client: Client? = null

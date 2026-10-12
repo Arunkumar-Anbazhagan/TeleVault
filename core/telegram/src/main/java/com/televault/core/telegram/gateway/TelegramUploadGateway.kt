@@ -1,0 +1,231 @@
+package com.televault.core.telegram.gateway
+
+import android.content.Context
+import com.televault.core.common.model.AppResult
+import com.televault.core.common.util.CaptionBuilder
+import com.televault.core.common.util.StructuredLogger
+import com.televault.core.data.datastore.TeleVaultPreferencesDataSource
+import com.televault.core.telegram.client.TelegramApiClient
+import com.televault.core.telegram.pool.BotPoolManager
+import com.televault.core.telegram.tdlib.TdlibChannelResolver
+import com.televault.core.telegram.tdlib.TdlibUploadEngine
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayInputStream
+import java.io.File
+import java.io.FileOutputStream
+import javax.inject.Inject
+import javax.inject.Singleton
+
+@Singleton
+class TelegramUploadGateway @Inject constructor(
+    @ApplicationContext private val context: Context? = null,
+    private val preferencesDataSource: TeleVaultPreferencesDataSource,
+    private val botPoolManager: BotPoolManager,
+    private val apiClient: TelegramApiClient,
+    private val tdlibUploadEngine: TdlibUploadEngine,
+    private val tdlibChannelResolver: TdlibChannelResolver
+) : TelegramUploadEngine {
+
+    override val mode: String
+        get() = "DUAL_GATEWAY"
+
+    override suspend fun uploadFile(
+        task: UploadItem,
+        onProgress: ((uploadedBytes: Long, totalBytes: Long) -> Unit)?
+    ): AppResult<UploadedItemResult> {
+        val prefs = preferencesDataSource.preferencesFlow.first()
+        val activeMode = prefs.activeConnectionMode
+
+        return if (activeMode.equals("USER_ACCOUNT", ignoreCase = true)) {
+            uploadViaMtproto(task, prefs.mtprotoTargetChatId, prefs.backupTopicId, onProgress)
+        } else {
+            uploadViaBotPool(task, prefs.supergroupChatId, onProgress)
+        }
+    }
+
+    private suspend fun uploadViaMtproto(
+        task: UploadItem,
+        preferredChatId: Long,
+        preferredTopicId: Long,
+        onProgress: ((uploadedBytes: Long, totalBytes: Long) -> Unit)?
+    ): AppResult<UploadedItemResult> {
+        val targetChatId = when {
+            task.destinationChatId != null && task.destinationChatId != 0L -> task.destinationChatId
+            preferredChatId != 0L -> preferredChatId
+            else -> {
+                when (val savedRes = tdlibChannelResolver.getSavedMessagesChatId()) {
+                    is AppResult.Success -> savedRes.data
+                    is AppResult.Error -> return AppResult.Error(savedRes.exception, "Cannot resolve MTProto destination: ${savedRes.message}")
+                    else -> return AppResult.Error(IllegalStateException("Unknown Saved Messages resolution"))
+                }
+            }
+        }
+
+        val targetThreadId = task.destinationThreadId ?: if (preferredTopicId != 0L) preferredTopicId else null
+
+        // Resolve absolute file path for TDLib
+        var tempFile: File? = null
+        val filePath = if (task.localFile != null && task.localFile.exists()) {
+            task.localFile.absolutePath
+        } else {
+            tempFile = withContext(Dispatchers.IO) {
+                val cacheDir = context?.cacheDir ?: File(System.getProperty("java.io.tmpdir") ?: ".")
+                val temp = File(cacheDir, "mtproto_up_${System.currentTimeMillis()}_${task.fileName}")
+                task.inputStreamProvider().use { input ->
+                    FileOutputStream(temp).use { output ->
+                        input.copyTo(output)
+                    }
+                }
+                temp
+            }
+            tempFile.absolutePath
+        }
+
+        try {
+            StructuredLogger.i("TelegramUploadGateway", "Routing upload to MTProto engine (Chat: $targetChatId, Thread: $targetThreadId)")
+            when (val result = tdlibUploadEngine.uploadDocument(
+                chatId = targetChatId,
+                messageThreadId = targetThreadId,
+                filePath = filePath,
+                fileName = task.fileName,
+                mimeType = task.mimeType,
+                caption = task.caption,
+                onProgress = onProgress
+            )) {
+                is AppResult.Success -> {
+                    return AppResult.Success(
+                        UploadedItemResult(
+                            messageId = result.data.messageId,
+                            telegramFileId = result.data.remoteFileId,
+                            telegramFileUniqueId = result.data.remoteFileUniqueId
+                        )
+                    )
+                }
+                is AppResult.Error -> return AppResult.Error(result.exception, result.message)
+                else -> return AppResult.Error(IllegalStateException("MTProto upload returned unexpected state"))
+            }
+        } finally {
+            tempFile?.delete()
+        }
+    }
+
+    private suspend fun uploadViaBotPool(
+        task: UploadItem,
+        supergroupIdPref: String,
+        onProgress: ((uploadedBytes: Long, totalBytes: Long) -> Unit)?
+    ): AppResult<UploadedItemResult> {
+        val bot = botPoolManager.getAvailableBot()
+            ?: return AppResult.Error(IllegalStateException("No available bots in bot pool"))
+
+        val targetChatId = task.destinationChatId?.toString() ?: supergroupIdPref
+        val threadId = task.destinationThreadId
+
+        try {
+            StructuredLogger.i("TelegramUploadGateway", "Routing upload to Bot API engine via bot ${bot.username} (Chat: $targetChatId)")
+
+            if (task.isUnencryptedImage && task.previewBytes != null && task.previewBytes.isNotEmpty() && task.previewBytes.size < 10 * 1024 * 1024) {
+                // 1. Send photo preview inline
+                val photoResult = apiClient.sendPhoto(
+                    botToken = bot.token,
+                    chatId = targetChatId,
+                    messageThreadId = threadId,
+                    inputStreamProvider = { ByteArrayInputStream(task.previewBytes) },
+                    contentLength = task.previewBytes.size.toLong(),
+                    fileName = task.fileName,
+                    caption = task.caption,
+                    onProgress = onProgress
+                )
+
+                if (photoResult is AppResult.Success) {
+                    val photoMsg = photoResult.data
+
+                    // 2. Upload full original as uncompressed document reply
+                    val docResult = apiClient.sendDocument(
+                        botToken = bot.token,
+                        chatId = targetChatId,
+                        messageThreadId = threadId,
+                        inputStreamProvider = task.inputStreamProvider,
+                        contentLength = task.fileSizeBytes,
+                        fileName = task.fileName,
+                        mimeType = task.mimeType,
+                        caption = "📎 <b>Original Quality</b> (${CaptionBuilder.formatFileSize(task.fileSizeBytes)})",
+                        replyToMessageId = photoMsg.messageId,
+                        thumbnailBytes = task.thumbnailBytes
+                    )
+
+                    return when (docResult) {
+                        is AppResult.Success -> AppResult.Success(
+                            UploadedItemResult(
+                                messageId = docResult.data.messageId,
+                                telegramFileId = docResult.data.document?.fileId ?: photoMsg.photo?.lastOrNull()?.fileId ?: "",
+                                telegramFileUniqueId = docResult.data.document?.fileUniqueId ?: photoMsg.photo?.lastOrNull()?.fileUniqueId
+                            )
+                        )
+                        is AppResult.Error -> AppResult.Success(
+                            UploadedItemResult(
+                                messageId = photoMsg.messageId,
+                                telegramFileId = photoMsg.photo?.lastOrNull()?.fileId ?: "",
+                                telegramFileUniqueId = photoMsg.photo?.lastOrNull()?.fileUniqueId
+                            )
+                        )
+                        else -> AppResult.Error(IllegalStateException("Photo document reply failed"))
+                    }
+                }
+            }
+
+            // Standard document upload
+            val docResult = apiClient.sendDocument(
+                botToken = bot.token,
+                chatId = targetChatId,
+                messageThreadId = threadId,
+                inputStreamProvider = task.inputStreamProvider,
+                contentLength = task.fileSizeBytes,
+                fileName = task.fileName,
+                mimeType = task.mimeType,
+                caption = task.caption,
+                thumbnailBytes = task.thumbnailBytes,
+                onProgress = onProgress
+            )
+
+            return when (docResult) {
+                is AppResult.Success -> {
+                    AppResult.Success(
+                        UploadedItemResult(
+                            messageId = docResult.data.messageId,
+                            telegramFileId = docResult.data.document?.fileId ?: "",
+                            telegramFileUniqueId = docResult.data.document?.fileUniqueId
+                        )
+                    )
+                }
+                is AppResult.Error -> AppResult.Error(docResult.exception, docResult.message)
+                else -> AppResult.Error(IllegalStateException("Document upload failed"))
+            }
+        } catch (e: Exception) {
+            return AppResult.Error(e, e.message ?: "Bot upload failed")
+        }
+    }
+
+    override suspend fun testConnection(): AppResult<ConnectionStatus> {
+        val prefs = preferencesDataSource.preferencesFlow.first()
+        val activeMode = prefs.activeConnectionMode
+
+        return if (activeMode.equals("USER_ACCOUNT", ignoreCase = true)) {
+            when (val res = tdlibChannelResolver.getSavedMessagesChatId()) {
+                is AppResult.Success -> AppResult.Success(ConnectionStatus.Connected("USER_ACCOUNT", "MTProto authenticated. Saved Messages Chat ID: ${res.data}"))
+                is AppResult.Error -> AppResult.Error(res.exception, "MTProto connection error: ${res.message}")
+                else -> AppResult.Error(IllegalStateException("Unknown MTProto connection status"))
+            }
+        } else {
+            val bot = botPoolManager.getAvailableBot()
+                ?: return AppResult.Error(IllegalStateException("No bot available in pool"))
+            when (val res = apiClient.getMe(bot.token)) {
+                is AppResult.Success -> AppResult.Success(ConnectionStatus.Connected("BOT_POOL", "Bot pool ready. Tested with @${res.data.username}"))
+                is AppResult.Error -> AppResult.Error(res.exception, "Bot API connection error: ${res.message}")
+                else -> AppResult.Error(IllegalStateException("Unknown Bot API connection status"))
+            }
+        }
+    }
+}

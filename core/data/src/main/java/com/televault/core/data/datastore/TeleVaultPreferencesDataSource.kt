@@ -47,9 +47,17 @@ data class UserPreferences(
 )
 
 @Singleton
-class TeleVaultPreferencesDataSource @Inject constructor(
-    @ApplicationContext private val context: Context
-) {
+open class TeleVaultPreferencesDataSource {
+    private var context: Context? = null
+
+    @Inject
+    constructor(@ApplicationContext context: Context) {
+        this.context = context
+    }
+
+    constructor() {
+        this.context = null
+    }
     private object Keys {
         val SUPERGROUP_CHAT_ID = stringPreferencesKey("supergroup_chat_id")
         val DRY_RUN_MODE = booleanPreferencesKey("dry_run_mode")
@@ -78,7 +86,7 @@ class TeleVaultPreferencesDataSource @Inject constructor(
         val MTPROTO_TARGET_TITLE = stringPreferencesKey("mtproto_target_title")
     }
 
-    val preferencesFlow: Flow<UserPreferences> = context.dataStore.data.map { prefs ->
+    open val preferencesFlow: Flow<UserPreferences> = context?.dataStore?.data?.map { prefs ->
         UserPreferences(
             supergroupChatId = prefs[Keys.SUPERGROUP_CHAT_ID] ?: "",
             dryRunMode = prefs[Keys.DRY_RUN_MODE] ?: false,
@@ -104,39 +112,45 @@ class TeleVaultPreferencesDataSource @Inject constructor(
             mtprotoTargetChatId = prefs[Keys.MTPROTO_TARGET_CHAT_ID] ?: 0L,
             mtprotoTargetTitle = prefs[Keys.MTPROTO_TARGET_TITLE] ?: "Saved Messages"
         )
-    }
+    } ?: kotlinx.coroutines.flow.emptyFlow()
 
-    suspend fun setSupergroupChatId(chatId: String) = context.dataStore.edit { it[Keys.SUPERGROUP_CHAT_ID] = chatId }
-    suspend fun setDryRunMode(enabled: Boolean) = context.dataStore.edit { it[Keys.DRY_RUN_MODE] = enabled }
-    suspend fun setAutoUploadNewMedia(enabled: Boolean) = context.dataStore.edit { it[Keys.AUTO_UPLOAD_NEW_MEDIA] = enabled }
-    suspend fun setRequireWifi(enabled: Boolean) = context.dataStore.edit { it[Keys.REQUIRE_WIFI] = enabled }
-    suspend fun setRequireCharging(enabled: Boolean) = context.dataStore.edit { it[Keys.REQUIRE_CHARGING] = enabled }
-    suspend fun setHideRelativePath(hide: Boolean) = context.dataStore.edit { it[Keys.HIDE_RELATIVE_PATH] = hide }
-    suspend fun setHideDeviceId(hide: Boolean) = context.dataStore.edit { it[Keys.HIDE_DEVICE_ID] = hide }
-    suspend fun setCaptionTemplate(template: String) = context.dataStore.edit { it[Keys.CAPTION_TEMPLATE] = template }
-    suspend fun setCustomBotApiServerUrl(url: String) = context.dataStore.edit { it[Keys.CUSTOM_BOT_API_SERVER_URL] = url }
-    suspend fun setEnableSmartTagging(enabled: Boolean) = context.dataStore.edit { it[Keys.ENABLE_SMART_TAGGING] = enabled }
-    suspend fun setGlobalEncryptionEnabled(enabled: Boolean) = context.dataStore.edit { it[Keys.GLOBAL_ENCRYPTION_ENABLED] = enabled }
-    suspend fun setBackupTopicId(topicId: Long) = context.dataStore.edit { it[Keys.BACKUP_TOPIC_ID] = topicId }
-    suspend fun setThemeMode(mode: String) = context.dataStore.edit { it[Keys.THEME_MODE] = mode }
-    suspend fun setOnboardingCompleted(completed: Boolean) = context.dataStore.edit { it[Keys.ONBOARDING_COMPLETED] = completed }
+    suspend fun setSupergroupChatId(chatId: String) { context?.dataStore?.edit { it[Keys.SUPERGROUP_CHAT_ID] = chatId } }
+    suspend fun setDryRunMode(enabled: Boolean) { context?.dataStore?.edit { it[Keys.DRY_RUN_MODE] = enabled } }
+    suspend fun setAutoUploadNewMedia(enabled: Boolean) { context?.dataStore?.edit { it[Keys.AUTO_UPLOAD_NEW_MEDIA] = enabled } }
+    suspend fun setRequireWifi(enabled: Boolean) { context?.dataStore?.edit { it[Keys.REQUIRE_WIFI] = enabled } }
+    suspend fun setRequireCharging(enabled: Boolean) { context?.dataStore?.edit { it[Keys.REQUIRE_CHARGING] = enabled } }
+    suspend fun setHideRelativePath(hide: Boolean) { context?.dataStore?.edit { it[Keys.HIDE_RELATIVE_PATH] = hide } }
+    suspend fun setHideDeviceId(hide: Boolean) { context?.dataStore?.edit { it[Keys.HIDE_DEVICE_ID] = hide } }
+    suspend fun setCaptionTemplate(template: String) { context?.dataStore?.edit { it[Keys.CAPTION_TEMPLATE] = template } }
+    suspend fun setCustomBotApiServerUrl(url: String) { context?.dataStore?.edit { it[Keys.CUSTOM_BOT_API_SERVER_URL] = url } }
+    suspend fun setEnableSmartTagging(enabled: Boolean) { context?.dataStore?.edit { it[Keys.ENABLE_SMART_TAGGING] = enabled } }
+    suspend fun setGlobalEncryptionEnabled(enabled: Boolean) { context?.dataStore?.edit { it[Keys.GLOBAL_ENCRYPTION_ENABLED] = enabled } }
+    suspend fun setBackupTopicId(topicId: Long) { context?.dataStore?.edit { it[Keys.BACKUP_TOPIC_ID] = topicId } }
+    suspend fun setThemeMode(mode: String) { context?.dataStore?.edit { it[Keys.THEME_MODE] = mode } }
+    suspend fun setOnboardingCompleted(completed: Boolean) { context?.dataStore?.edit { it[Keys.ONBOARDING_COMPLETED] = completed } }
 
     // Proxy setters
-    suspend fun setProxySettings(enabled: Boolean, host: String, port: Int, type: String) = context.dataStore.edit {
-        it[Keys.PROXY_ENABLED] = enabled
-        it[Keys.PROXY_HOST] = host
-        it[Keys.PROXY_PORT] = port
-        it[Keys.PROXY_TYPE] = type
+    suspend fun setProxySettings(enabled: Boolean, host: String, port: Int, type: String) {
+        context?.dataStore?.edit {
+            it[Keys.PROXY_ENABLED] = enabled
+            it[Keys.PROXY_HOST] = host
+            it[Keys.PROXY_PORT] = port
+            it[Keys.PROXY_TYPE] = type
+        }
     }
 
     // Dual-Engine & MTProto setters
-    suspend fun setActiveConnectionMode(mode: String) = context.dataStore.edit { it[Keys.ACTIVE_CONNECTION_MODE] = mode }
-    suspend fun setTelegramApiCredentials(apiId: Int, apiHash: String) = context.dataStore.edit {
-        it[Keys.TELEGRAM_API_ID] = apiId
-        it[Keys.TELEGRAM_API_HASH] = apiHash
+    suspend fun setActiveConnectionMode(mode: String) { context?.dataStore?.edit { it[Keys.ACTIVE_CONNECTION_MODE] = mode } }
+    suspend fun setTelegramApiCredentials(apiId: Int, apiHash: String) {
+        context?.dataStore?.edit {
+            it[Keys.TELEGRAM_API_ID] = apiId
+            it[Keys.TELEGRAM_API_HASH] = apiHash
+        }
     }
-    suspend fun setMtprotoTargetChat(chatId: Long, title: String) = context.dataStore.edit {
-        it[Keys.MTPROTO_TARGET_CHAT_ID] = chatId
-        it[Keys.MTPROTO_TARGET_TITLE] = title
+    suspend fun setMtprotoTargetChat(chatId: Long, title: String) {
+        context?.dataStore?.edit {
+            it[Keys.MTPROTO_TARGET_CHAT_ID] = chatId
+            it[Keys.MTPROTO_TARGET_TITLE] = title
+        }
     }
 }

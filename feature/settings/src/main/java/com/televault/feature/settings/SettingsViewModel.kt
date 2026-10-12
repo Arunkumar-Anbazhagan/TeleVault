@@ -2,16 +2,20 @@ package com.televault.feature.settings
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.televault.core.common.model.AppResult
 import com.televault.core.common.model.CaptionVariables
 import com.televault.core.common.util.CaptionBuilder
 import com.televault.core.common.util.StructuredLogger
 import com.televault.core.data.datastore.TeleVaultPreferencesDataSource
 import com.televault.core.data.datastore.UserPreferences
+import com.televault.core.telegram.tdlib.TdLibAuthManager
+import com.televault.core.telegram.tdlib.TdLibAuthState
+import com.televault.core.telegram.tdlib.TdlibChannelResolver
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -20,20 +24,50 @@ import javax.inject.Inject
 data class SettingsUiState(
     val preferences: UserPreferences = UserPreferences(),
     val liveCaptionPreview: String = "",
-    val exportedLogsText: String? = null
+    val exportedLogsText: String? = null,
+    val tdLibAuthState: TdLibAuthState = TdLibAuthState.Uninitialized,
+    val tdLibError: String? = null,
+    val isTdLibBusy: Boolean = false,
+    val channelActionStatus: String? = null
+)
+
+private data class DynamicSettingsState(
+    val exportedLogs: String? = null,
+    val authState: TdLibAuthState = TdLibAuthState.Uninitialized,
+    val tdLibError: String? = null,
+    val isTdLibBusy: Boolean = false,
+    val channelActionStatus: String? = null
 )
 
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
-    private val preferencesDataSource: TeleVaultPreferencesDataSource
+    private val preferencesDataSource: TeleVaultPreferencesDataSource,
+    private val tdLibAuthManager: TdLibAuthManager,
+    private val channelResolver: TdlibChannelResolver
 ) : ViewModel() {
 
     private val _exportedLogs = MutableStateFlow<String?>(null)
+    private val _tdLibError = MutableStateFlow<String?>(null)
+    private val _isTdLibBusy = MutableStateFlow(false)
+    private val _channelActionStatus = MutableStateFlow<String?>(null)
+
+    private val dynamicStateFlow: StateFlow<DynamicSettingsState> = combine(
+        combine(_exportedLogs, tdLibAuthManager.authState) { logs, auth -> Pair(logs, auth) },
+        combine(_tdLibError, _isTdLibBusy, _channelActionStatus) { err, busy, chan -> Triple(err, busy, chan) }
+    ) { (logs, auth), (err, busy, chan) ->
+        DynamicSettingsState(
+            exportedLogs = logs,
+            authState = auth,
+            tdLibError = err ?: if (auth is TdLibAuthState.Error) auth.message else null,
+            isTdLibBusy = busy,
+            channelActionStatus = chan
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), DynamicSettingsState())
 
     val uiState: StateFlow<SettingsUiState> = combine(
         preferencesDataSource.preferencesFlow,
-        _exportedLogs
-    ) { prefs, logs ->
+        dynamicStateFlow
+    ) { prefs, dyn ->
         val dummyVars = CaptionVariables(
             fileName = "IMG_20261012_143000.jpg",
             relativePath = "DCIM/Camera/IMG_20261012_143000.jpg",
@@ -59,10 +93,140 @@ class SettingsViewModel @Inject constructor(
         SettingsUiState(
             preferences = prefs,
             liveCaptionPreview = preview,
-            exportedLogsText = logs
+            exportedLogsText = dyn.exportedLogs,
+            tdLibAuthState = dyn.authState,
+            tdLibError = dyn.tdLibError,
+            isTdLibBusy = dyn.isTdLibBusy,
+            channelActionStatus = dyn.channelActionStatus
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), SettingsUiState())
 
+    // Dual-Engine & MTProto Actions
+    fun setActiveConnectionMode(mode: String) {
+        viewModelScope.launch {
+            preferencesDataSource.setActiveConnectionMode(mode)
+        }
+    }
+
+    fun setProxySettings(enabled: Boolean, host: String, port: Int, type: String) {
+        viewModelScope.launch {
+            preferencesDataSource.setProxySettings(enabled, host, port, type)
+        }
+    }
+
+    fun setTelegramApiCredentials(apiId: Int, apiHash: String) {
+        viewModelScope.launch {
+            preferencesDataSource.setTelegramApiCredentials(apiId, apiHash)
+        }
+    }
+
+    fun startTdLibAuth(apiId: Int, apiHash: String) {
+        if (apiId <= 0 || apiHash.isBlank()) {
+            _tdLibError.value = "Please enter valid API ID and API Hash"
+            return
+        }
+        _isTdLibBusy.value = true
+        _tdLibError.value = null
+        viewModelScope.launch {
+            preferencesDataSource.setTelegramApiCredentials(apiId, apiHash)
+            tdLibAuthManager.start(apiId, apiHash)
+            _isTdLibBusy.value = false
+        }
+    }
+
+    fun sendTdLibPhoneNumber(phone: String) {
+        if (phone.isBlank()) {
+            _tdLibError.value = "Please enter phone number with country code"
+            return
+        }
+        _isTdLibBusy.value = true
+        _tdLibError.value = null
+        viewModelScope.launch(Dispatchers.IO) {
+            when (val res = tdLibAuthManager.sendPhoneNumber(phone.trim())) {
+                is AppResult.Error -> _tdLibError.value = res.message
+                else -> Unit
+            }
+            _isTdLibBusy.value = false
+        }
+    }
+
+    fun sendTdLibCode(code: String) {
+        if (code.isBlank()) {
+            _tdLibError.value = "Please enter verification code"
+            return
+        }
+        _isTdLibBusy.value = true
+        _tdLibError.value = null
+        viewModelScope.launch(Dispatchers.IO) {
+            when (val res = tdLibAuthManager.sendCode(code.trim())) {
+                is AppResult.Error -> _tdLibError.value = res.message
+                else -> Unit
+            }
+            _isTdLibBusy.value = false
+        }
+    }
+
+    fun sendTdLibPassword(password: String) {
+        if (password.isBlank()) {
+            _tdLibError.value = "Please enter 2FA password"
+            return
+        }
+        _isTdLibBusy.value = true
+        _tdLibError.value = null
+        viewModelScope.launch(Dispatchers.IO) {
+            when (val res = tdLibAuthManager.sendPassword(password)) {
+                is AppResult.Error -> _tdLibError.value = res.message
+                else -> Unit
+            }
+            _isTdLibBusy.value = false
+        }
+    }
+
+    fun logOutTdLib() {
+        _isTdLibBusy.value = true
+        viewModelScope.launch(Dispatchers.IO) {
+            tdLibAuthManager.logOut()
+            _isTdLibBusy.value = false
+        }
+    }
+
+    fun useSavedMessages() {
+        viewModelScope.launch(Dispatchers.IO) {
+            when (val res = channelResolver.getSavedMessagesChatId()) {
+                is AppResult.Success -> {
+                    preferencesDataSource.setMtprotoTargetChat(res.data, "Saved Messages")
+                    _channelActionStatus.value = "Target storage set to Saved Messages"
+                }
+                is AppResult.Error -> {
+                    _channelActionStatus.value = "Failed to resolve Saved Messages: ${res.message}"
+                }
+                else -> Unit
+            }
+        }
+    }
+
+    fun createTeleVaultCloudChannel(title: String = "TeleVault Cloud", description: String = "Encrypted personal media vault") {
+        _isTdLibBusy.value = true
+        viewModelScope.launch(Dispatchers.IO) {
+            when (val res = channelResolver.getOrCreateBackupChannel(title, description)) {
+                is AppResult.Success -> {
+                    preferencesDataSource.setMtprotoTargetChat(res.data, title)
+                    _channelActionStatus.value = "Linked to $title (ID: ${res.data})"
+                }
+                is AppResult.Error -> {
+                    _channelActionStatus.value = "Failed to create channel: ${res.message}"
+                }
+                else -> Unit
+            }
+            _isTdLibBusy.value = false
+        }
+    }
+
+    fun dismissChannelActionStatus() {
+        _channelActionStatus.value = null
+    }
+
+    // Existing Preference Setters
     fun updateCaptionTemplate(template: String) {
         viewModelScope.launch { preferencesDataSource.setCaptionTemplate(template) }
     }

@@ -68,7 +68,8 @@ class MultiBotUploadEngine @Inject constructor(
     private val botPoolManager: BotPoolManager,
     private val botRateLimiter: BotRateLimiter,
     private val cryptoManager: CryptoManager,
-    private val preferencesDataSource: TeleVaultPreferencesDataSource
+    private val preferencesDataSource: TeleVaultPreferencesDataSource,
+    private val telegramUploadGateway: com.televault.core.telegram.gateway.TelegramUploadGateway
 ) {
 
     private val engineScope = CoroutineScope(Dispatchers.IO)
@@ -109,8 +110,9 @@ class MultiBotUploadEngine @Inject constructor(
                     continue
                 }
 
-                val activeBots = botDao.getAvailableBots()
-                if (activeBots.isEmpty()) {
+                val isUserAccount = prefs.activeConnectionMode.equals("USER_ACCOUNT", ignoreCase = true)
+                val activeBots = if (isUserAccount) emptyList() else botDao.getAvailableBots()
+                if (!isUserAccount && activeBots.isEmpty()) {
                     StructuredLogger.w("MultiBotUploadEngine", "No active bots in pool. Waiting...")
                     updateEngineState(activeBotsCount = 0)
                     delay(3000L)
@@ -118,21 +120,32 @@ class MultiBotUploadEngine @Inject constructor(
                 }
 
                 // Batch fetch pending items
-                val batchLimit = activeBots.size.coerceIn(1, 10)
+                val batchLimit = if (isUserAccount) 2 else activeBots.size.coerceIn(1, 10)
                 val pendingItems = queueDao.getPendingItems(batchLimit)
                 if (pendingItems.isEmpty()) {
-                    updateEngineState(activeBotsCount = activeBots.size)
+                    updateEngineState(activeBotsCount = if (isUserAccount) 1 else activeBots.size)
                     delay(2000L)
                     continue
                 }
 
                 // Worker pool with Channel distribution
                 val taskChannel = Channel<QueueItemEntity>(capacity = batchLimit)
-                val workerJobs = activeBots.map { bot ->
-                    launch {
-                        for (task in taskChannel) {
-                            if (!isActive || isPaused.get()) break
-                            processUploadTask(task, bot)
+                val workerJobs = if (isUserAccount) {
+                    (1..batchLimit).map {
+                        launch {
+                            for (task in taskChannel) {
+                                if (!isActive || isPaused.get()) break
+                                processUploadTask(task, null)
+                            }
+                        }
+                    }
+                } else {
+                    activeBots.map { bot ->
+                        launch {
+                            for (task in taskChannel) {
+                                if (!isActive || isPaused.get()) break
+                                processUploadTask(task, bot)
+                            }
                         }
                     }
                 }
@@ -167,10 +180,11 @@ class MultiBotUploadEngine @Inject constructor(
         _progressFlow.value = EngineProgress()
     }
 
-    private suspend fun processUploadTask(item: QueueItemEntity, bot: BotEntity) {
+    private suspend fun processUploadTask(item: QueueItemEntity, bot: BotEntity?) {
         val prefs = preferencesDataSource.preferencesFlow.first()
+        val isUserAccount = prefs.activeConnectionMode.equals("USER_ACCOUNT", ignoreCase = true)
         val supergroupId = TelegramChatIdHelper.sanitizeChatId(prefs.supergroupChatId)
-        if (supergroupId.isBlank() || !TelegramChatIdHelper.isValidSupergroupId(supergroupId)) {
+        if (!isUserAccount && (supergroupId.isBlank() || !TelegramChatIdHelper.isValidSupergroupId(supergroupId))) {
             val err = if (supergroupId.isBlank()) {
                 "Supergroup Chat ID is not configured in settings"
             } else {
@@ -191,7 +205,7 @@ class MultiBotUploadEngine @Inject constructor(
         queueDao.updateProgress(
             id = item.id,
             status = UploadStatus.UPLOADING,
-            botToken = bot.token,
+            botToken = bot?.token ?: "MTPROTO_USER",
             progress = 0,
             error = null
         )
@@ -206,19 +220,27 @@ class MultiBotUploadEngine @Inject constructor(
             return
         }
 
-        // 2. Resolve Topic Thread ID (createForumTopic if missing)
-        val threadId = resolveForumTopic(bot.token, supergroupId, item.destinationTopic)
+        // 2. Resolve Topic Thread ID (createForumTopic if missing for Bot mode)
+        val threadId = if (bot != null && supergroupId.isNotBlank()) {
+            resolveForumTopic(bot.token, supergroupId, item.destinationTopic)
+        } else {
+            null
+        }
 
-        // 3. Rate limiter check before network transmission
-        botRateLimiter.acquirePermission(bot.token, supergroupId)
+        // 3. Rate limiter check before network transmission (Bot mode only)
+        if (bot != null && supergroupId.isNotBlank()) {
+            botRateLimiter.acquirePermission(bot.token, supergroupId)
+        }
 
-        // 4. Check File Size Limit
-        val maxBotApiBytes = if (prefs.customBotApiServerUrl.isNotBlank()) 2000L * 1024 * 1024 else 49L * 1024 * 1024
-        if (mediaFile.fileSizeBytes > maxBotApiBytes) {
-            val limitMsg = "File size (${CaptionBuilder.formatFileSize(mediaFile.fileSizeBytes)}) exceeds Telegram limit (50 MB). Set custom Bot API server URL in settings."
-            StructuredLogger.e("MultiBotUploadEngine", limitMsg)
-            queueDao.recordAttempt(item.id, UploadStatus.FAILED, limitMsg)
-            return
+        // 4. Check File Size Limit (Enforced only for Bot API, zero limits for MTProto User Account mode)
+        if (!isUserAccount) {
+            val maxBotApiBytes = if (prefs.customBotApiServerUrl.isNotBlank()) 2000L * 1024 * 1024 else 49L * 1024 * 1024
+            if (mediaFile.fileSizeBytes > maxBotApiBytes) {
+                val limitMsg = "File size (${CaptionBuilder.formatFileSize(mediaFile.fileSizeBytes)}) exceeds Telegram Bot limit (50 MB). Switch to User Account mode or set custom Bot API server URL."
+                StructuredLogger.e("MultiBotUploadEngine", limitMsg)
+                queueDao.recordAttempt(item.id, UploadStatus.FAILED, limitMsg)
+                return
+            }
         }
 
         // 5. Build Rich Caption
@@ -273,11 +295,10 @@ class MultiBotUploadEngine @Inject constructor(
             )
         }
 
-        // 7. Streaming Upload via OkHttp
+        // 7. Generate Previews/Thumbnails for Images & Videos
         val isUnencryptedImage = !shouldEncrypt && mediaFile.mimeType.startsWith("image/")
-        val uploadResult = if (isUnencryptedImage) {
-            // Generate preview image (~1280px) for inline photo display in the Telegram forum topic
-            val previewBytes = try {
+        val previewBytes = if (isUnencryptedImage) {
+            try {
                 PreviewGenerator.generatePreview(
                     inputStreamProvider = streamProvider,
                     maxDimension = 1280,
@@ -287,133 +308,55 @@ class MultiBotUploadEngine @Inject constructor(
                 StructuredLogger.w("MultiBotUploadEngine", "Preview generation failed for ${mediaFile.fileName}: ${e.message}")
                 null
             }
+        } else null
 
-            if (previewBytes != null && previewBytes.isNotEmpty() && previewBytes.size < 10 * 1024 * 1024) {
-                // 1. Upload photo directly so Telegram displays it inline in the group topic
-                val photoResult = apiClient.sendPhoto(
-                    botToken = bot.token,
-                    chatId = supergroupId,
-                    messageThreadId = threadId,
-                    inputStreamProvider = { ByteArrayInputStream(previewBytes) },
-                    contentLength = previewBytes.size.toLong(),
-                    fileName = uploadName,
-                    caption = richCaption,
-                    onProgress = { uploaded, total ->
-                        val pct = if (total > 0) ((uploaded * 100) / total).toInt() else 0
-                        onProgressNotification?.invoke(mediaFile.fileName, 0, 0, pct, false)
-                    }
-                )
+        val thumbBytes = if (!shouldEncrypt && (mediaFile.mimeType.startsWith("image/") || mediaFile.mimeType.startsWith("video/"))) {
+            try {
+                PreviewGenerator.generatePreview(streamProvider, maxDimension = 320, quality = 70)
+            } catch (_: Exception) { null }
+        } else null
 
-                if (photoResult is AppResult.Success) {
-                    val photoMsg = photoResult.data
-                    // 2. Upload original uncompressed document as a reply to preserve 100% raw quality
-                    val thumbBytes = try {
-                        PreviewGenerator.generatePreview(streamProvider, maxDimension = 320, quality = 70)
-                    } catch (_: Exception) { null }
+        // 8. Dispatch Upload via TelegramUploadGateway
+        val uploadItem = com.televault.core.telegram.gateway.UploadItem(
+            id = item.id.toString(),
+            fileName = uploadName,
+            mimeType = uploadMime,
+            fileSizeBytes = uploadLength,
+            caption = richCaption,
+            inputStreamProvider = streamProvider,
+            localFile = tempEncryptedFile,
+            destinationChatId = supergroupId.toLongOrNull(),
+            destinationThreadId = threadId,
+            isUnencryptedImage = isUnencryptedImage,
+            previewBytes = previewBytes,
+            thumbnailBytes = thumbBytes
+        )
 
-                    apiClient.sendDocument(
-                        botToken = bot.token,
-                        chatId = supergroupId,
-                        messageThreadId = threadId,
-                        inputStreamProvider = streamProvider,
-                        contentLength = uploadLength,
-                        fileName = uploadName,
-                        mimeType = uploadMime,
-                        caption = "📎 <b>Original Quality</b> (${CaptionBuilder.formatFileSize(uploadLength)})",
-                        replyToMessageId = photoMsg.messageId,
-                        thumbnailBytes = thumbBytes
-                    )
-                    photoResult
-                } else {
-                    // Fallback to sendDocument with thumbnail if sendPhoto failed
-                    StructuredLogger.w("MultiBotUploadEngine", "sendPhoto failed, falling back to sendDocument: ${(photoResult as AppResult.Error).message}")
-                    val thumbBytes = try {
-                        PreviewGenerator.generatePreview(streamProvider, maxDimension = 320, quality = 70)
-                    } catch (_: Exception) { null }
-
-                    apiClient.sendDocument(
-                        botToken = bot.token,
-                        chatId = supergroupId,
-                        messageThreadId = threadId,
-                        inputStreamProvider = streamProvider,
-                        contentLength = uploadLength,
-                        fileName = uploadName,
-                        mimeType = uploadMime,
-                        caption = richCaption,
-                        thumbnailBytes = thumbBytes,
-                        onProgress = { uploaded, total ->
-                            val pct = if (total > 0) ((uploaded * 100) / total).toInt() else 0
-                            onProgressNotification?.invoke(mediaFile.fileName, 0, 0, pct, false)
-                        }
-                    )
-                }
-            } else {
-                // Preview too large or unavailable, upload document with thumbnail
-                val thumbBytes = try {
-                    PreviewGenerator.generatePreview(streamProvider, maxDimension = 320, quality = 70)
-                } catch (_: Exception) { null }
-
-                apiClient.sendDocument(
-                    botToken = bot.token,
-                    chatId = supergroupId,
-                    messageThreadId = threadId,
-                    inputStreamProvider = streamProvider,
-                    contentLength = uploadLength,
-                    fileName = uploadName,
-                    mimeType = uploadMime,
-                    caption = richCaption,
-                    thumbnailBytes = thumbBytes,
-                    onProgress = { uploaded, total ->
-                        val pct = if (total > 0) ((uploaded * 100) / total).toInt() else 0
-                        onProgressNotification?.invoke(mediaFile.fileName, 0, 0, pct, false)
-                    }
-                )
-            }
-        } else {
-            // Video, Encrypted (.enc), or other file types
-            val thumbBytes = if (!shouldEncrypt && mediaFile.mimeType.startsWith("video/")) {
-                try {
-                    PreviewGenerator.generatePreview(streamProvider, maxDimension = 320, quality = 70)
-                } catch (_: Exception) { null }
-            } else null
-
-            apiClient.sendDocument(
-                botToken = bot.token,
-                chatId = supergroupId,
-                messageThreadId = threadId,
-                inputStreamProvider = streamProvider,
-                contentLength = uploadLength,
-                fileName = uploadName,
-                mimeType = uploadMime,
-                caption = richCaption,
-                thumbnailBytes = thumbBytes,
-                onProgress = { uploaded, total ->
-                    val pct = if (total > 0) ((uploaded * 100) / total).toInt() else 0
-                    onProgressNotification?.invoke(mediaFile.fileName, 0, 0, pct, false)
-                }
-            )
+        val uploadResult = telegramUploadGateway.uploadFile(uploadItem) { uploaded, total ->
+            val pct = if (total > 0) ((uploaded * 100) / total).toInt() else 0
+            onProgressNotification?.invoke(mediaFile.fileName, 0, 0, pct, false)
         }
 
         // Cleanup temp encrypted file if created
         tempEncryptedFile?.delete()
 
-        // 8. Handle Result
+        // 9. Handle Result
         when (uploadResult) {
             is AppResult.Success -> {
-                val msg = uploadResult.data
-                val targetChat = msg.chat?.id?.toString() ?: supergroupId
-                val uploadedFileId = msg.document?.fileId ?: msg.photo?.lastOrNull()?.fileId
+                val res = uploadResult.data
                 queueDao.updateStatus(item.id, UploadStatus.DONE)
                 mediaFileDao.markUploaded(
                     id = mediaFile.id,
                     uploadedAt = System.currentTimeMillis(),
-                    msgId = msg.messageId,
-                    fileId = uploadedFileId
+                    msgId = res.messageId,
+                    fileId = res.telegramFileId
                 )
-                StructuredLogger.i("MultiBotUploadEngine", "Uploaded ${mediaFile.fileName} successfully to chat $targetChat (Msg ID: ${msg.messageId}, Thread ID: ${msg.messageThreadId})")
+                StructuredLogger.i("MultiBotUploadEngine", "Uploaded ${mediaFile.fileName} successfully (Msg ID: ${res.messageId}, File ID: ${res.telegramFileId})")
             }
             is AppResult.Error -> {
-                botPoolManager.handleBotError(bot.id, bot.token, uploadResult.exception)
+                if (bot != null) {
+                    botPoolManager.handleBotError(bot.id, bot.token, uploadResult.exception)
+                }
                 queueDao.recordAttempt(item.id, UploadStatus.FAILED, uploadResult.message)
                 StructuredLogger.e("MultiBotUploadEngine", "Upload FAILED for ${mediaFile.fileName}: ${uploadResult.message}")
             }

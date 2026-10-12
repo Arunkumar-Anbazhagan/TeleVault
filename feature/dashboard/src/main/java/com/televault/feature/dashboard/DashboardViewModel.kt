@@ -28,7 +28,9 @@ data class DashboardUiState(
     val isEnginePaused: Boolean = false,
     val currentFileName: String = "",
     val activeBots: List<BotEntity> = emptyList(),
-    val isDryRunMode: Boolean = false
+    val isDryRunMode: Boolean = false,
+    val activeConnectionMode: String = "BOT_POOL",
+    val mtprotoTargetTitle: String = "Saved Messages"
 )
 
 private data class QueueCounts(
@@ -86,7 +88,9 @@ class DashboardViewModel @Inject constructor(
             isEnginePaused = engineProgress.isPaused,
             currentFileName = engineProgress.currentFileName,
             activeBots = bots,
-            isDryRunMode = prefs.dryRunMode
+            isDryRunMode = prefs.dryRunMode,
+            activeConnectionMode = prefs.activeConnectionMode,
+            mtprotoTargetTitle = prefs.mtprotoTargetTitle
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), DashboardUiState())
 

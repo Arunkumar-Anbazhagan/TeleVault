@@ -1,6 +1,8 @@
 package com.televault.feature.settings
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -13,15 +15,24 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BatteryChargingFull
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Dns
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material.icons.filled.SmartToy
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Wifi
@@ -29,11 +40,13 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -41,14 +54,21 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.televault.core.telegram.tdlib.TdLibAuthState
 
 @Composable
 fun SettingsScreen(
@@ -57,6 +77,17 @@ fun SettingsScreen(
     val uiState by viewModel.uiState.collectAsState()
     val prefs = uiState.preferences
     val scrollState = rememberScrollState()
+
+    // Local states for proxy and auth editing
+    var proxyHost by remember(prefs.proxyHost) { mutableStateOf(prefs.proxyHost) }
+    var proxyPortStr by remember(prefs.proxyPort) { mutableStateOf(prefs.proxyPort.toString()) }
+    var proxyType by remember(prefs.proxyType) { mutableStateOf(prefs.proxyType) }
+
+    var tdApiIdStr by remember(prefs.telegramApiId) { mutableStateOf(if (prefs.telegramApiId > 0) prefs.telegramApiId.toString() else "") }
+    var tdApiHash by remember(prefs.telegramApiHash) { mutableStateOf(prefs.telegramApiHash) }
+    var tdPhone by remember { mutableStateOf("") }
+    var tdCode by remember { mutableStateOf("") }
+    var tdPassword by remember { mutableStateOf("") }
 
     Surface(
         modifier = Modifier.fillMaxSize(),
@@ -69,11 +100,326 @@ fun SettingsScreen(
                 .verticalScroll(scrollState)
         ) {
             Text("Settings", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
-            Text("Captions, encryption, network rules & diagnostics", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Dual upload engines, network resilience, encryption & rules", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+            Spacer(modifier = Modifier.height(20.dp))
+
+            // 0. Telegram Connection Engine Selector
+            SectionHeader("Telegram Connection Engine", Icons.Default.Sync)
+            ElevatedCard(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        // Bot Mode Button
+                        Card(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { viewModel.setActiveConnectionMode("BOT_POOL") },
+                            shape = RoundedCornerShape(12.dp),
+                            border = if (prefs.activeConnectionMode == "BOT_POOL") BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
+                            colors = CardDefaults.cardColors(
+                                containerColor = if (prefs.activeConnectionMode == "BOT_POOL") MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface
+                            )
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                Icon(Icons.Default.SmartToy, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text("Bot Pool Mode", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                                Text("< 50 MB / DoH", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+
+                        // MTProto User Account Mode Button
+                        Card(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { viewModel.setActiveConnectionMode("USER_ACCOUNT") },
+                            shape = RoundedCornerShape(12.dp),
+                            border = if (prefs.activeConnectionMode == "USER_ACCOUNT") BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
+                            colors = CardDefaults.cardColors(
+                                containerColor = if (prefs.activeConnectionMode == "USER_ACCOUNT") MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface
+                            )
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                Icon(Icons.Default.Person, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text("User Account", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                                Text("Unlimited (2/4 GB)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(16.dp))
+
+                    if (prefs.activeConnectionMode == "BOT_POOL") {
+                        // Bot Mode Details & DNS Resilience
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Dns, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Column {
+                                Text("DNS-over-HTTPS (DoH) Resilience", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                Text("Active fallback: System DNS → Cloudflare 1.1.1.1 → Google 8.8.8.8", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        // Proxy settings for Bot Mode
+                        SettingToggle(
+                            title = "HTTP/SOCKS5 Proxy",
+                            subtitle = "Route Bot API requests through a local or remote proxy",
+                            checked = prefs.proxyEnabled,
+                            onCheckedChange = { enabled ->
+                                viewModel.setProxySettings(enabled, proxyHost, proxyPortStr.toIntOrNull() ?: 1080, proxyType)
+                            }
+                        )
+
+                        if (prefs.proxyEnabled) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedTextField(
+                                    value = proxyHost,
+                                    onValueChange = { proxyHost = it },
+                                    label = { Text("Proxy Host") },
+                                    placeholder = { Text("127.0.0.1") },
+                                    modifier = Modifier.weight(2f),
+                                    singleLine = true
+                                )
+                                OutlinedTextField(
+                                    value = proxyPortStr,
+                                    onValueChange = { proxyPortStr = it },
+                                    label = { Text("Port") },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    modifier = Modifier.weight(1f),
+                                    singleLine = true
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Button(
+                                onClick = {
+                                    viewModel.setProxySettings(true, proxyHost.trim(), proxyPortStr.trim().toIntOrNull() ?: 1080, proxyType)
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Save Proxy Configuration")
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        OutlinedTextField(
+                            value = prefs.supergroupChatId,
+                            onValueChange = viewModel::setSupergroupId,
+                            label = { Text("Supergroup Chat ID") },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true
+                        )
+
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        OutlinedTextField(
+                            value = prefs.customBotApiServerUrl,
+                            onValueChange = viewModel::setCustomBotApiUrl,
+                            label = { Text("Custom Bot API Server URL (Optional)") },
+                            placeholder = { Text("https://my-local-bot-api.example.com") },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true
+                        )
+                    } else {
+                        // User Account (MTProto / TDLib) Section
+                        when (val authState = uiState.tdLibAuthState) {
+                            is TdLibAuthState.Authenticated -> {
+                                Card(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(Icons.Default.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(28.dp))
+                                        Spacer(modifier = Modifier.width(10.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "${authState.firstName} ${authState.lastName}".trim().ifEmpty { "Connected User" },
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            if (!authState.username.isNullOrBlank()) {
+                                                Text("@${authState.username}", style = MaterialTheme.typography.bodySmall)
+                                            }
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                if (authState.isPremium) {
+                                                    Icon(Icons.Default.Star, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary, modifier = Modifier.size(12.dp))
+                                                    Spacer(modifier = Modifier.width(4.dp))
+                                                    Text("Telegram Premium · 4 GB File Limit", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                                                } else {
+                                                    Text("Standard Account · 2 GB File Limit", style = MaterialTheme.typography.labelSmall)
+                                                }
+                                            }
+                                        }
+                                        OutlinedButton(onClick = viewModel::logOutTdLib) {
+                                            Text("Log Out")
+                                        }
+                                    }
+                                }
+
+                                Spacer(modifier = Modifier.height(12.dp))
+
+                                // Target Chat Selector
+                                Text("MTProto Storage Destination:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = "Current: ${prefs.mtprotoTargetTitle} (${if (prefs.mtprotoTargetChatId == 0L) "Saved Messages" else "ID: ${prefs.mtprotoTargetChatId}"})",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+
+                                Spacer(modifier = Modifier.height(8.dp))
+
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(
+                                        onClick = viewModel::useSavedMessages,
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text("Saved Messages")
+                                    }
+                                    Button(
+                                        onClick = { viewModel.createTeleVaultCloudChannel() },
+                                        modifier = Modifier.weight(1f),
+                                        enabled = !uiState.isTdLibBusy
+                                    ) {
+                                        Text("TeleVault Cloud")
+                                    }
+                                }
+
+                                if (uiState.channelActionStatus != null) {
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Text(
+                                        text = "✓ " + uiState.channelActionStatus!!,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+
+                            else -> {
+                                // Need to log in or configure
+                                OutlinedTextField(
+                                    value = tdApiIdStr,
+                                    onValueChange = { tdApiIdStr = it },
+                                    label = { Text("Telegram API ID") },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    modifier = Modifier.fillMaxWidth(),
+                                    singleLine = true
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                OutlinedTextField(
+                                    value = tdApiHash,
+                                    onValueChange = { tdApiHash = it },
+                                    label = { Text("Telegram API Hash") },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    singleLine = true
+                                )
+                                Spacer(modifier = Modifier.height(8.dp))
+
+                                OutlinedButton(
+                                    onClick = {
+                                        viewModel.startTdLibAuth(tdApiIdStr.toIntOrNull() ?: 0, tdApiHash.trim())
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    enabled = !uiState.isTdLibBusy && tdApiIdStr.isNotBlank() && tdApiHash.isNotBlank()
+                                ) {
+                                    Text("Connect MTProto Session")
+                                }
+
+                                Spacer(modifier = Modifier.height(8.dp))
+
+                                when (authState) {
+                                    is TdLibAuthState.AwaitingPhoneNumber -> {
+                                        OutlinedTextField(
+                                            value = tdPhone,
+                                            onValueChange = { tdPhone = it },
+                                            label = { Text("Phone Number (+123...)") },
+                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                                            modifier = Modifier.fillMaxWidth(),
+                                            singleLine = true
+                                        )
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                        Button(
+                                            onClick = { viewModel.sendTdLibPhoneNumber(tdPhone) },
+                                            modifier = Modifier.fillMaxWidth(),
+                                            enabled = !uiState.isTdLibBusy && tdPhone.isNotBlank()
+                                        ) {
+                                            Text("Send Verification Code")
+                                        }
+                                    }
+
+                                    is TdLibAuthState.AwaitingCode -> {
+                                        OutlinedTextField(
+                                            value = tdCode,
+                                            onValueChange = { tdCode = it },
+                                            label = { Text("Verification Code") },
+                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                            modifier = Modifier.fillMaxWidth(),
+                                            singleLine = true
+                                        )
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                        Button(
+                                            onClick = { viewModel.sendTdLibCode(tdCode) },
+                                            modifier = Modifier.fillMaxWidth(),
+                                            enabled = !uiState.isTdLibBusy && tdCode.isNotBlank()
+                                        ) {
+                                            Text("Submit Code")
+                                        }
+                                    }
+
+                                    is TdLibAuthState.AwaitingPassword -> {
+                                        OutlinedTextField(
+                                            value = tdPassword,
+                                            onValueChange = { tdPassword = it },
+                                            label = { Text("2FA Password") },
+                                            visualTransformation = PasswordVisualTransformation(),
+                                            modifier = Modifier.fillMaxWidth(),
+                                            singleLine = true
+                                        )
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                        Button(
+                                            onClick = { viewModel.sendTdLibPassword(tdPassword) },
+                                            modifier = Modifier.fillMaxWidth(),
+                                            enabled = !uiState.isTdLibBusy && tdPassword.isNotBlank()
+                                        ) {
+                                            Text("Unlock Account")
+                                        }
+                                    }
+
+                                    else -> Unit
+                                }
+
+                                if (uiState.tdLibError != null) {
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Text(
+                                        text = uiState.tdLibError!!,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
 
             Spacer(modifier = Modifier.height(20.dp))
 
             // 1. Rich Caption Template Editor & Live Preview
+            SectionHeader("Captions & Metadata Format", Icons.Default.Description)
             ElevatedCard(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(16.dp),
@@ -85,11 +431,7 @@ fun SettingsScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Description, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Caption Template", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        }
+                        Text("Caption Template", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
 
                         TextButton(onClick = viewModel::resetCaptionTemplate) {
                             Icon(Icons.Default.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -203,7 +545,7 @@ fun SettingsScreen(
                     Spacer(modifier = Modifier.height(8.dp))
 
                     Text(
-                        text = "⚠️ Important Privacy Warning: Standard Telegram bot chats and supergroups are not end-to-end encrypted on Telegram's cloud servers. Enabling Tink client-side encryption ensures absolute confidentiality. Files are stored as .enc documents and can only be decrypted on authorized devices using your master key.",
+                        text = "⚠️ Important Privacy Note: Standard Telegram chats are not end-to-end encrypted on Telegram's servers. Enabling Tink client-side encryption ensures absolute confidentiality. Files are uploaded as .enc files and can only be decrypted on devices possessing your master key.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.tertiary
                     )
@@ -231,43 +573,7 @@ fun SettingsScreen(
 
             Spacer(modifier = Modifier.height(20.dp))
 
-            // 5. Telegram Server & Supergroup
-            SectionHeader("Telegram Endpoint & Large Files", Icons.Default.Dns)
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    OutlinedTextField(
-                        value = prefs.supergroupChatId,
-                        onValueChange = viewModel::setSupergroupId,
-                        label = { Text("Supergroup Chat ID") },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    OutlinedTextField(
-                        value = prefs.customBotApiServerUrl,
-                        onValueChange = viewModel::setCustomBotApiUrl,
-                        label = { Text("Custom Bot API Server URL (Optional)") },
-                        placeholder = { Text("https://my-local-bot-api.example.com") },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = "Telegram's cloud Bot API limits uploads to 50 MB. A self-hosted local Bot API server increases the upload limit to 2 GB.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(20.dp))
-
-            // 6. Diagnostics & Structured Logs
+            // 5. Diagnostics & Structured Logs
             SectionHeader("Diagnostics & Exportable Logs", Icons.Default.Terminal)
             Card(
                 modifier = Modifier.fillMaxWidth(),

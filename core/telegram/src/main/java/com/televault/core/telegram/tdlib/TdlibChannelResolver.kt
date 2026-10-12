@@ -7,14 +7,14 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 @Singleton
-class TdlibChannelResolver @Inject constructor(
+open class TdlibChannelResolver @Inject constructor(
     private val clientManager: TdLibClientManager
 ) {
     /**
      * Resolves the "Saved Messages" chat ID for the authenticated user.
      * In Telegram, Saved Messages is the private chat with oneself (user's own userId).
      */
-    suspend fun getSavedMessagesChatId(): AppResult<Long> {
+    open suspend fun getSavedMessagesChatId(): AppResult<Long> {
         val meResult = clientManager.executeSuspend(TdApi.GetMe())
         val user = when (meResult) {
             is AppResult.Success -> meResult.data

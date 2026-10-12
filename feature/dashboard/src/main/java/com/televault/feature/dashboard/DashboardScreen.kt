@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.filled.HourglassEmpty
 import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SmartToy
@@ -87,7 +88,11 @@ fun DashboardScreen(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = if (uiState.isDryRunMode) "Dry-Run Simulation Active" else "Live Multi-Bot Sync Active",
+                        text = when {
+                            uiState.isDryRunMode -> "Dry-Run Simulation Active"
+                            uiState.activeConnectionMode == "USER_ACCOUNT" -> "MTProto Mode Active (${uiState.mtprotoTargetTitle})"
+                            else -> "Live Multi-Bot Sync Active (${uiState.activeBots.count { it.status == BotStatus.ACTIVE }} bots)"
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                         color = if (uiState.isDryRunMode) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary
                     )
@@ -265,70 +270,101 @@ fun DashboardScreen(
 
             Spacer(modifier = Modifier.height(20.dp))
 
-            // Bot Pool Status Section
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("Active Bot Pool", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                OutlinedButton(onClick = onNavigateToBots) {
-                    Text("Manage Bots (${uiState.activeBots.size})")
+            // Connection Engine Status Section
+            if (uiState.activeConnectionMode == "USER_ACCOUNT") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Telegram MTProto Engine", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text("Unlimited Mode (2/4 GB)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
                 }
-            }
 
-            Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(8.dp))
 
-            if (uiState.activeBots.isEmpty()) {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp)
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
                 ) {
                     Row(
                         modifier = Modifier.padding(16.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Default.SmartToy, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+                        Icon(Icons.Default.Person, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(32.dp))
                         Spacer(modifier = Modifier.width(12.dp))
-                        Text("No bots configured. Add bot tokens to begin uploads.", style = MaterialTheme.typography.bodyMedium)
+                        Column {
+                            Text("Direct MTProto Streaming Active", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
+                            Text("Destination: ${uiState.mtprotoTargetTitle} · Bypasses Bot API 50 MB limits directly to Telegram data centers", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
                 }
             } else {
-                FlowRow(
+                Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    uiState.activeBots.forEach { bot ->
-                        val statusColor = when (bot.status) {
-                            BotStatus.ACTIVE -> Color(0xFF2E7D32)
-                            BotStatus.RATE_LIMITED -> Color(0xFFF57F17)
-                            BotStatus.DISABLED_AUTH_ERROR -> Color(0xFFD32F2F)
-                            BotStatus.DISABLED_PERMISSIONS -> Color(0xFFE65100)
-                        }
+                    Text("Active Bot Pool", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    OutlinedButton(onClick = onNavigateToBots) {
+                        Text("Manage Bots (${uiState.activeBots.size})")
+                    }
+                }
 
-                        Card(
-                            shape = RoundedCornerShape(20.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                Spacer(modifier = Modifier.height(8.dp))
+
+                if (uiState.activeBots.isEmpty()) {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(16.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                            Icon(Icons.Default.SmartToy, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Text("No bots configured. Add bot tokens to begin uploads.", style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                } else {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        uiState.activeBots.forEach { bot ->
+                            val statusColor = when (bot.status) {
+                                BotStatus.ACTIVE -> Color(0xFF2E7D32)
+                                BotStatus.RATE_LIMITED -> Color(0xFFF57F17)
+                                BotStatus.DISABLED_AUTH_ERROR -> Color(0xFFD32F2F)
+                                BotStatus.DISABLED_PERMISSIONS -> Color(0xFFE65100)
+                            }
+
+                            Card(
+                                shape = RoundedCornerShape(20.dp),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(10.dp)
-                                        .background(statusColor, CircleShape)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = "@${bot.username}",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Medium
-                                )
-                                if (bot.status == BotStatus.RATE_LIMITED) {
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text("(429)", style = MaterialTheme.typography.labelSmall, color = Color(0xFFF57F17))
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(10.dp)
+                                            .background(statusColor, CircleShape)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = "@${bot.username}",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                    if (bot.status == BotStatus.RATE_LIMITED) {
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("(429)", style = MaterialTheme.typography.labelSmall, color = Color(0xFFF57F17))
+                                    }
                                 }
                             }
                         }

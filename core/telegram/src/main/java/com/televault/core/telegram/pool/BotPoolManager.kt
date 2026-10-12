@@ -15,7 +15,7 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 @Singleton
-class BotPoolManager @Inject constructor(
+open class BotPoolManager @Inject constructor(
     private val botDao: BotDao,
     private val apiClient: TelegramApiClient,
     private val rateLimiter: BotRateLimiter
@@ -139,7 +139,7 @@ class BotPoolManager @Inject constructor(
     /**
      * Obtains an available active bot token, balancing across the pool and skipping rate-limited bots.
      */
-    suspend fun getAvailableBot(): BotEntity? {
+    open suspend fun getAvailableBot(): BotEntity? {
         val activeBots = botDao.getAvailableBots().filter { it.status == BotStatus.ACTIVE }
         if (activeBots.isEmpty()) return null
 

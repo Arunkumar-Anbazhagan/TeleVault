@@ -47,4 +47,8 @@ object TelegramModule {
 
         return builder.build()
     }
+
+    @Provides
+    @Singleton
+    fun provideTelegramUploadEngine(gateway: com.televault.core.telegram.gateway.TelegramUploadGateway): com.televault.core.telegram.gateway.TelegramUploadEngine = gateway
 }
