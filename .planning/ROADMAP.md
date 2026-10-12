@@ -126,7 +126,7 @@ Plans:
 | 6. UI & Compose | 1/1 | Complete | 2026-10-12 |
 | 7. Verification & Build | 1/1 | Complete | 2026-10-12 |
 | 8. Dual-Mode Telegram Engine & DNS Resilience | 4/4 | Complete | 2026-10-12 |
-| 9. Background Persistence, Previews, DB Cloud Backup & Import | 0/3 | Pending | - |
+| 9. Background Persistence, Previews, DB Cloud Backup & Import | 3/3 | Complete | 2026-10-12 |
 
 ### Phase 9: Background Persistence, TDLib Previews, Cloud DB Backup & Import Wizard
 
@@ -143,7 +143,7 @@ Plans:
 **Plans**: 3 plans
 
 Plans:
-- [ ] 09-01: Battery Optimization Exemption Prompt & TDLib Auto-Reconnect with Channel Persistence
-- [ ] 09-02: Local Thumbnail Generation & Rich Previews for TDLib Uploads
-- [ ] 09-03: Encrypted Database Cloud Backup Engine & Multi-Device Directory Restore Wizard
+- [x] 09-01: Battery Optimization Exemption Prompt & TDLib Auto-Reconnect with Channel Persistence
+- [x] 09-02: Local Thumbnail Generation & Rich Previews for TDLib Uploads
+- [x] 09-03: Encrypted Database Cloud Backup Engine & Multi-Device Directory Restore Wizard
 
