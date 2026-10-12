@@ -76,11 +76,11 @@ open class TdlibChannelResolver @Inject constructor(
         title: String = "TeleVault Cloud (Channel)",
         description: String = "Encrypted personal media vault broadcast channel"
     ): AppResult<Long> {
-        // First check existing channels
+        // First check existing broadcast channels strictly
         when (val channelsResult = getUserChannels(100)) {
             is AppResult.Success -> {
                 val existing = channelsResult.data.firstOrNull {
-                    it.title.equals(title, ignoreCase = true) || (it.isChannel && it.title.contains("TeleVault", ignoreCase = true))
+                    it.isChannel && (it.title.equals(title, ignoreCase = true) || it.title.contains("TeleVault Cloud (Channel)", ignoreCase = true))
                 }
                 if (existing != null) {
                     StructuredLogger.i("TdlibChannelResolver", "Found existing broadcast channel: ${existing.chatId} (${existing.title})")
@@ -114,20 +114,21 @@ open class TdlibChannelResolver @Inject constructor(
     }
 
     /**
-     * Finds an existing topic-enabled supergroup by title or creates a new forum supergroup if missing.
+     * Finds an existing supergroup (group) by title or creates a new supergroup forum if missing.
+     * Guaranteed to match and create a group (isChannel = false), NEVER a broadcast channel.
      */
     suspend fun getOrCreateBackupSupergroup(
         title: String = "TeleVault Cloud (Supergroup)",
         description: String = "Encrypted media vault supergroup with topic sections"
     ): AppResult<Long> {
-        // First check existing supergroups
+        // First check existing supergroups (strictly !it.isChannel)
         when (val channelsResult = getUserChannels(100)) {
             is AppResult.Success -> {
                 val existing = channelsResult.data.firstOrNull {
-                    it.title.equals(title, ignoreCase = true) || (!it.isChannel && it.title.contains("TeleVault", ignoreCase = true))
+                    !it.isChannel && (it.title.equals(title, ignoreCase = true) || it.title.contains("TeleVault Cloud (Supergroup)", ignoreCase = true) || it.title.contains("TeleVault Group", ignoreCase = true))
                 }
                 if (existing != null) {
-                    StructuredLogger.i("TdlibChannelResolver", "Found existing forum supergroup: ${existing.chatId} (${existing.title})")
+                    StructuredLogger.i("TdlibChannelResolver", "Found existing supergroup: ${existing.chatId} (${existing.title})")
                     return AppResult.Success(existing.chatId)
                 }
             }
@@ -139,7 +140,7 @@ open class TdlibChannelResolver @Inject constructor(
             TdApi.CreateNewSupergroupChat(
                 title,
                 true,  // isForum = true for topic sections
-                false, // isChannel = false (supergroup forum)
+                false, // isChannel = false (supergroup group)
                 description,
                 null,
                 0,
@@ -149,8 +150,19 @@ open class TdlibChannelResolver @Inject constructor(
 
         return when (createResult) {
             is AppResult.Success -> {
-                StructuredLogger.i("TdlibChannelResolver", "Created forum supergroup successfully: ${createResult.data.id}")
-                AppResult.Success(createResult.data.id)
+                val newChatId = createResult.data.id
+                StructuredLogger.i("TdlibChannelResolver", "Created forum supergroup successfully: $newChatId")
+                
+                // Pre-create initial topics so Telegram immediately shows topics layout in the group
+                try {
+                    getOrCreateTopic(newChatId, "Camera")
+                    getOrCreateTopic(newChatId, "WhatsApp")
+                    getOrCreateTopic(newChatId, "Backups")
+                } catch (e: Exception) {
+                    StructuredLogger.w("TdlibChannelResolver", "Error initializing default topics: ${e.message}")
+                }
+
+                AppResult.Success(newChatId)
             }
             is AppResult.Error -> AppResult.Error(createResult.exception, "Failed to create forum supergroup: ${createResult.message}")
             else -> AppResult.Error(IllegalStateException("Unknown response when creating forum supergroup"))

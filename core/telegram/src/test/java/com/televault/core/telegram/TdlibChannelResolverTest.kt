@@ -120,15 +120,23 @@ class TdlibChannelResolverTest {
     }
 
     @Test
-    fun testGetOrCreateBackupChannelFindsExisting() = runTest {
-        val result = resolver.getOrCreateBackupChannel("TeleVault Cloud")
+    fun testGetOrCreateBackupSupergroupFindsExisting() = runTest {
+        val result = resolver.getOrCreateBackupSupergroup("TeleVault Cloud")
         assertTrue(result is AppResult.Success)
         assertEquals(101L, (result as AppResult.Success).data)
     }
 
     @Test
-    fun testGetOrCreateBackupChannelCreatesNew() = runTest {
-        val result = resolver.getOrCreateBackupChannel("Brand New Vault")
+    fun testGetOrCreateBackupChannelFindsExistingBroadcastChannel() = runTest {
+        val result = resolver.getOrCreateBackupChannel("TeleVault Cloud (Channel)")
+        assertTrue(result is AppResult.Success)
+        // Since chat 101L is a supergroup (isChannel = false), it should create a new broadcast channel
+        assertEquals(999999L, (result as AppResult.Success).data)
+    }
+
+    @Test
+    fun testGetOrCreateBackupSupergroupCreatesNew() = runTest {
+        val result = resolver.getOrCreateBackupSupergroup("Brand New Supergroup")
         assertTrue(result is AppResult.Success)
         assertEquals(999999L, (result as AppResult.Success).data)
     }
