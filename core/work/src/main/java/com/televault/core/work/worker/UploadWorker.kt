@@ -9,6 +9,7 @@ import androidx.work.WorkerParameters
 import com.televault.core.common.util.StructuredLogger
 import com.televault.core.data.database.dao.QueueDao
 import com.televault.core.data.datastore.TeleVaultPreferencesDataSource
+import com.televault.core.telegram.tdlib.TdLibClientManager
 import com.televault.core.work.service.UploadForegroundService
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
@@ -19,11 +20,18 @@ class UploadWorker @AssistedInject constructor(
     @Assisted private val context: Context,
     @Assisted params: WorkerParameters,
     private val queueDao: QueueDao,
-    private val preferencesDataSource: TeleVaultPreferencesDataSource
+    private val preferencesDataSource: TeleVaultPreferencesDataSource,
+    private val tdLibClientManager: TdLibClientManager
 ) : CoroutineWorker(context, params) {
 
     override suspend fun doWork(): Result {
         StructuredLogger.i("UploadWorker", "Checking pending uploads in background")
+
+        try {
+            tdLibClientManager.autoConnectIfConfigured()
+        } catch (e: Exception) {
+            StructuredLogger.w("UploadWorker", "TDLib auto-connect warning: ${e.message}")
+        }
 
         val pending = queueDao.getPendingItems(1)
         if (pending.isEmpty()) {

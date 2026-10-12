@@ -1,7 +1,9 @@
 package com.televault.feature.settings
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.televault.core.common.BatteryOptimizationHelper
 import com.televault.core.common.model.AppResult
 import com.televault.core.common.model.CaptionVariables
 import com.televault.core.common.util.CaptionBuilder
@@ -12,10 +14,12 @@ import com.televault.core.telegram.tdlib.TdLibAuthManager
 import com.televault.core.telegram.tdlib.TdLibAuthState
 import com.televault.core.telegram.tdlib.TdlibChannelResolver
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -28,7 +32,8 @@ data class SettingsUiState(
     val tdLibAuthState: TdLibAuthState = TdLibAuthState.Uninitialized,
     val tdLibError: String? = null,
     val isTdLibBusy: Boolean = false,
-    val channelActionStatus: String? = null
+    val channelActionStatus: String? = null,
+    val isBatteryOptimizationIgnored: Boolean = true
 )
 
 private data class DynamicSettingsState(
@@ -41,10 +46,14 @@ private data class DynamicSettingsState(
 
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
+    @ApplicationContext private val context: Context,
     private val preferencesDataSource: TeleVaultPreferencesDataSource,
     private val tdLibAuthManager: TdLibAuthManager,
     private val channelResolver: TdlibChannelResolver
 ) : ViewModel() {
+
+    private val _isBatteryOptimizationIgnored = MutableStateFlow(BatteryOptimizationHelper.isIgnoringBatteryOptimizations(context))
+    val isBatteryOptimizationIgnored: StateFlow<Boolean> = _isBatteryOptimizationIgnored.asStateFlow()
 
     private val _exportedLogs = MutableStateFlow<String?>(null)
     private val _tdLibError = MutableStateFlow<String?>(null)
@@ -66,8 +75,9 @@ class SettingsViewModel @Inject constructor(
 
     val uiState: StateFlow<SettingsUiState> = combine(
         preferencesDataSource.preferencesFlow,
-        dynamicStateFlow
-    ) { prefs, dyn ->
+        dynamicStateFlow,
+        _isBatteryOptimizationIgnored
+    ) { prefs, dyn, batteryIgnored ->
         val dummyVars = CaptionVariables(
             fileName = "IMG_20261012_143000.jpg",
             relativePath = "DCIM/Camera/IMG_20261012_143000.jpg",
@@ -97,7 +107,8 @@ class SettingsViewModel @Inject constructor(
             tdLibAuthState = dyn.authState,
             tdLibError = dyn.tdLibError,
             isTdLibBusy = dyn.isTdLibBusy,
-            channelActionStatus = dyn.channelActionStatus
+            channelActionStatus = dyn.channelActionStatus,
+            isBatteryOptimizationIgnored = batteryIgnored
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), SettingsUiState())
 
@@ -282,5 +293,23 @@ class SettingsViewModel @Inject constructor(
 
     fun dismissLogsDialog() {
         _exportedLogs.value = null
+    }
+
+    fun refreshBatteryOptimizationStatus() {
+        _isBatteryOptimizationIgnored.value = BatteryOptimizationHelper.isIgnoringBatteryOptimizations(context)
+    }
+
+    fun requestBatteryExemption(activityContext: Context) {
+        try {
+            val intent = BatteryOptimizationHelper.createExemptionRequestIntent(activityContext)
+            activityContext.startActivity(intent)
+        } catch (e: Exception) {
+            try {
+                val fallbackIntent = BatteryOptimizationHelper.createGenericBatterySettingsIntent()
+                activityContext.startActivity(fallbackIntent)
+            } catch (fallbackEx: Exception) {
+                StructuredLogger.e("SettingsViewModel", "Failed to launch battery settings: ${fallbackEx.message}")
+            }
+        }
     }
 }

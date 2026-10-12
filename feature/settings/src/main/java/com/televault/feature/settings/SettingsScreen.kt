@@ -66,8 +66,10 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.televault.core.telegram.tdlib.TdLibAuthState
 
 @Composable
@@ -77,6 +79,11 @@ fun SettingsScreen(
     val uiState by viewModel.uiState.collectAsState()
     val prefs = uiState.preferences
     val scrollState = rememberScrollState()
+
+    LifecycleResumeEffect(Unit) {
+        viewModel.refreshBatteryOptimizationStatus()
+        onPauseOrDispose { }
+    }
 
     // Local states for proxy and auth editing
     var proxyHost by remember(prefs.proxyHost) { mutableStateOf(prefs.proxyHost) }
@@ -502,6 +509,84 @@ fun SettingsScreen(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
+                    val context = LocalContext.current
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = if (uiState.isBatteryOptimizationIgnored)
+                                MaterialTheme.colorScheme.surface
+                            else
+                                MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f)
+                        )
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = if (uiState.isBatteryOptimizationIgnored)
+                                        Icons.Default.CheckCircle
+                                    else
+                                        Icons.Default.BatteryChargingFull,
+                                    contentDescription = null,
+                                    tint = if (uiState.isBatteryOptimizationIgnored)
+                                        Color(0xFF4CAF50)
+                                    else
+                                        Color(0xFFFFA000),
+                                    modifier = Modifier.size(28.dp)
+                                )
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            "Battery Optimization: ",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            if (uiState.isBatteryOptimizationIgnored) "Unrestricted" else "Restricted",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (uiState.isBatteryOptimizationIgnored)
+                                                Color(0xFF4CAF50)
+                                            else
+                                                Color(0xFFFFA000)
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = if (uiState.isBatteryOptimizationIgnored)
+                                            "Background uploads run continuously with screen off"
+                                        else
+                                            "Android battery manager may kill background uploads",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+
+                            if (!uiState.isBatteryOptimizationIgnored) {
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Button(
+                                    onClick = { viewModel.requestBatteryExemption(context) },
+                                    shape = RoundedCornerShape(8.dp)
+                                ) {
+                                    Text("Fix")
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(16.dp))
+
                     SettingToggle(
                         title = "Upload on Wi-Fi Only",
                         subtitle = "Saves mobile cellular data",

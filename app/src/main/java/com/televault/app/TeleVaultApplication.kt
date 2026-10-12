@@ -29,11 +29,23 @@ class TeleVaultApplication : Application(), Configuration.Provider {
     @Inject
     lateinit var preferencesDataSource: TeleVaultPreferencesDataSource
 
+    @Inject
+    lateinit var tdLibClientManager: com.televault.core.telegram.tdlib.TdLibClientManager
+
     private val appScope = CoroutineScope(Dispatchers.IO)
 
     override fun onCreate() {
         super.onCreate()
         StructuredLogger.i("TeleVaultApplication", "TeleVault application starting")
+
+        // Eagerly auto-connect TDLib if configured in MTProto mode
+        appScope.launch {
+            try {
+                tdLibClientManager.autoConnectIfConfigured()
+            } catch (e: Exception) {
+                StructuredLogger.e("TeleVaultApplication", "Failed to auto-connect TDLib on app launch: ${e.message}", e)
+            }
+        }
 
         // Schedule periodic database backup every 6 hours safely
         try {

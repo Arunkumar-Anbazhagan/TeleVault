@@ -117,11 +117,13 @@ open class TeleVaultPreferencesDataSource internal constructor(
         )
     } ?: kotlinx.coroutines.flow.flowOf(UserPreferences())
 
-    open val preferencesStateFlow: kotlinx.coroutines.flow.StateFlow<UserPreferences> = preferencesFlow.stateIn(
-        scope = scope,
-        started = kotlinx.coroutines.flow.SharingStarted.Eagerly,
-        initialValue = UserPreferences()
-    )
+    open val preferencesStateFlow: kotlinx.coroutines.flow.StateFlow<UserPreferences> by lazy {
+        preferencesFlow.stateIn(
+            scope = scope,
+            started = kotlinx.coroutines.flow.SharingStarted.Eagerly,
+            initialValue = UserPreferences()
+        )
+    }
 
     open val currentPreferences: UserPreferences
         get() = preferencesStateFlow.value

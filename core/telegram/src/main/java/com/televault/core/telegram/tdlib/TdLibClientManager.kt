@@ -17,18 +17,26 @@ import org.drinkless.tdlib.Client
 import org.drinkless.tdlib.TdApi
 import java.io.File
 import javax.inject.Inject
+import com.televault.core.data.datastore.TeleVaultPreferencesDataSource
+import kotlinx.coroutines.flow.first
 import javax.inject.Singleton
 import kotlin.coroutines.resume
 
 @Singleton
 open class TdLibClientManager internal constructor(
     private val context: Context?,
+    private val preferencesDataSource: TeleVaultPreferencesDataSource?,
     @Suppress("UNUSED_PARAMETER") dummy: Any?
 ) {
     @Inject
-    constructor(@ApplicationContext context: Context) : this(context, null)
+    constructor(
+        @ApplicationContext context: Context,
+        preferencesDataSource: TeleVaultPreferencesDataSource
+    ) : this(context, preferencesDataSource, null)
 
-    constructor() : this(null, null)
+    constructor(context: Context) : this(context, null, null)
+
+    constructor() : this(null, null, null)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var client: Client? = null
@@ -44,6 +52,39 @@ open class TdLibClientManager internal constructor(
 
     val isRunning: Boolean
         get() = client != null
+
+    open suspend fun autoConnectIfConfigured(): Boolean {
+        if (isRunning) {
+            StructuredLogger.d("TdLibClientManager", "autoConnect: TDLib client is already running")
+            return true
+        }
+
+        val prefs = preferencesDataSource?.currentPreferences
+            ?: preferencesDataSource?.preferencesFlow?.first()
+            ?: return false
+
+        val isMtproto = prefs.activeConnectionMode.equals("USER_ACCOUNT", ignoreCase = true) ||
+                prefs.activeConnectionMode.equals("MTPROTO_USER", ignoreCase = true)
+
+        if (!isMtproto) {
+            StructuredLogger.d("TdLibClientManager", "autoConnect: active connection mode is ${prefs.activeConnectionMode}, skipping MTProto auto-connect")
+            return false
+        }
+
+        if (prefs.telegramApiId != 0 && prefs.telegramApiHash.isNotBlank()) {
+            StructuredLogger.i("TdLibClientManager", "autoConnect: Initializing TDLib with stored credentials (API ID: ${prefs.telegramApiId})")
+            return try {
+                initialize(prefs.telegramApiId, prefs.telegramApiHash)
+                true
+            } catch (e: Exception) {
+                StructuredLogger.e("TdLibClientManager", "autoConnect: Failed to initialize TDLib: ${e.message}", e)
+                false
+            }
+        } else {
+            StructuredLogger.d("TdLibClientManager", "autoConnect: Telegram API credentials not configured, skipping")
+            return false
+        }
+    }
 
     @Synchronized
     fun initialize(apiId: Int, apiHash: String) {

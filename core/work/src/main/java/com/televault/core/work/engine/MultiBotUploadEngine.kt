@@ -103,6 +103,7 @@ class MultiBotUploadEngine @Inject constructor(
             if (prefs.customBotApiServerUrl.isNotBlank()) {
                 apiClient.setCustomBaseUrl(prefs.customBotApiServerUrl)
             }
+            telegramUploadGateway.ensureReady()
 
             while (isActive && isRunning.get()) {
                 if (isPaused.get()) {
@@ -325,7 +326,11 @@ class MultiBotUploadEngine @Inject constructor(
             caption = richCaption,
             inputStreamProvider = streamProvider,
             localFile = tempEncryptedFile,
-            destinationChatId = supergroupId.toLongOrNull(),
+            destinationChatId = if (isUserAccount) {
+                if (prefs.mtprotoTargetChatId != 0L) prefs.mtprotoTargetChatId else null
+            } else {
+                supergroupId.toLongOrNull()
+            },
             destinationThreadId = threadId,
             isUnencryptedImage = isUnencryptedImage,
             previewBytes = previewBytes,

@@ -17,6 +17,7 @@ import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileOutputStream
 import javax.inject.Inject
+import com.televault.core.telegram.tdlib.TdLibClientManager
 import javax.inject.Singleton
 
 @Singleton
@@ -26,11 +27,23 @@ class TelegramUploadGateway @Inject constructor(
     private val botPoolManager: BotPoolManager,
     private val apiClient: TelegramApiClient,
     private val tdlibUploadEngine: TdlibUploadEngine,
-    private val tdlibChannelResolver: TdlibChannelResolver
+    private val tdlibChannelResolver: TdlibChannelResolver,
+    private val tdLibClientManager: TdLibClientManager? = null
 ) : TelegramUploadEngine {
 
     override val mode: String
         get() = "DUAL_GATEWAY"
+
+    suspend fun ensureReady(): Boolean {
+        val prefs = preferencesDataSource.preferencesFlow.first()
+        val isUserAccount = prefs.activeConnectionMode.equals("USER_ACCOUNT", ignoreCase = true) ||
+                prefs.activeConnectionMode.equals("MTPROTO_USER", ignoreCase = true)
+        return if (isUserAccount) {
+            tdLibClientManager?.autoConnectIfConfigured() ?: true
+        } else {
+            true
+        }
+    }
 
     override suspend fun uploadFile(
         task: UploadItem,
@@ -39,7 +52,8 @@ class TelegramUploadGateway @Inject constructor(
         val prefs = preferencesDataSource.preferencesFlow.first()
         val activeMode = prefs.activeConnectionMode
 
-        return if (activeMode.equals("USER_ACCOUNT", ignoreCase = true)) {
+        return if (activeMode.equals("USER_ACCOUNT", ignoreCase = true) || activeMode.equals("MTPROTO_USER", ignoreCase = true)) {
+            ensureReady()
             uploadViaMtproto(task, prefs.mtprotoTargetChatId, prefs.backupTopicId, onProgress)
         } else {
             uploadViaBotPool(task, prefs.supergroupChatId, onProgress)
@@ -212,7 +226,8 @@ class TelegramUploadGateway @Inject constructor(
         val prefs = preferencesDataSource.preferencesFlow.first()
         val activeMode = prefs.activeConnectionMode
 
-        return if (activeMode.equals("USER_ACCOUNT", ignoreCase = true)) {
+        return if (activeMode.equals("USER_ACCOUNT", ignoreCase = true) || activeMode.equals("MTPROTO_USER", ignoreCase = true)) {
+            ensureReady()
             when (val res = tdlibChannelResolver.getSavedMessagesChatId()) {
                 is AppResult.Success -> AppResult.Success(ConnectionStatus.Connected("USER_ACCOUNT", "MTProto authenticated. Saved Messages Chat ID: ${res.data}"))
                 is AppResult.Error -> AppResult.Error(res.exception, "MTProto connection error: ${res.message}")

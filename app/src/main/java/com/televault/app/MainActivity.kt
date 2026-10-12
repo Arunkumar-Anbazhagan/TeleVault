@@ -6,15 +6,25 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BatteryChargingFull
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import com.televault.core.common.BatteryOptimizationHelper
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
@@ -65,6 +75,45 @@ class MainActivity : ComponentActivity() {
 fun TeleVaultApp(preferencesDataSource: TeleVaultPreferencesDataSource) {
     val navController = rememberNavController()
     val prefs by preferencesDataSource.preferencesFlow.collectAsState(initial = preferencesDataSource.currentPreferences)
+    val context = LocalContext.current
+
+    var showBatteryDialog by rememberSaveable {
+        mutableStateOf(!BatteryOptimizationHelper.isIgnoringBatteryOptimizations(context))
+    }
+
+    if (showBatteryDialog) {
+        AlertDialog(
+            onDismissRequest = { showBatteryDialog = false },
+            icon = { Icon(Icons.Default.BatteryChargingFull, contentDescription = null) },
+            title = { Text("Disable Battery Optimization") },
+            text = {
+                Text("To ensure uninterrupted background uploads when your screen is locked, allow TeleVault to run unrestricted in the background.")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showBatteryDialog = false
+                        try {
+                            val intent = BatteryOptimizationHelper.createExemptionRequestIntent(context)
+                            context.startActivity(intent)
+                        } catch (e: Exception) {
+                            try {
+                                val fallbackIntent = BatteryOptimizationHelper.createGenericBatterySettingsIntent()
+                                context.startActivity(fallbackIntent)
+                            } catch (_: Exception) {}
+                        }
+                    }
+                ) {
+                    Text("Allow Unrestricted")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showBatteryDialog = false }) {
+                    Text("Later")
+                }
+            }
+        )
+    }
 
     val startDestination: Any = if (prefs.onboardingCompleted) {
         DashboardDestination
