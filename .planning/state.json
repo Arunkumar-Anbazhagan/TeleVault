@@ -1,0 +1,53 @@
+{
+  "contract": "1.0.0",
+  "flavor": "core",
+  "milestone": null,
+  "phases": [
+    {
+      "number": "1",
+      "name": "Project Setup",
+      "status": "complete"
+    },
+    {
+      "number": "2",
+      "name": "Core Data",
+      "status": "complete"
+    },
+    {
+      "number": "3",
+      "name": "Core Crypto & Telegram",
+      "status": "complete"
+    },
+    {
+      "number": "4",
+      "name": "Core Media & Classifier",
+      "status": "complete"
+    },
+    {
+      "number": "5",
+      "name": "Core Work",
+      "status": "complete"
+    },
+    {
+      "number": "6",
+      "name": "UI & Compose",
+      "status": "complete"
+    },
+    {
+      "number": "7",
+      "name": "Verification & Build",
+      "status": "complete"
+    },
+    {
+      "number": "8",
+      "name": "Dual-Mode Telegram Engine & DNS Resilience",
+      "status": "complete"
+    }
+  ],
+  "next": {
+    "command": "/gsd-new-milestone",
+    "label": "Start a new milestone",
+    "reason": "All phases complete — start a new milestone"
+  },
+  "updated_at": "2026-10-12T05:10:46.463Z"
+}
