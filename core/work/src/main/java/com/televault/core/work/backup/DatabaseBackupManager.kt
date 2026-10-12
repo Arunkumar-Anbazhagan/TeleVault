@@ -94,4 +94,115 @@ open class DatabaseBackupManager @Inject constructor(
             false
         }
     }
+
+    /**
+     * Packages a complete password-protected backup archive (.tvvault) to [destinationOutputStream].
+     * Archive includes:
+     * - "tele_vault.db" SQLite snapshot
+     * - "preferences.json" user configuration, credentials, and settings
+     * Encrypted using PBKDF2 + AES-256-GCM streaming encryption derived from [password].
+     */
+    open suspend fun exportVaultWithPassword(
+        destinationOutputStream: java.io.OutputStream,
+        password: CharArray,
+        preferencesJson: String
+    ): Boolean = withContext(Dispatchers.IO) {
+        val tempDir = File(context.cacheDir, "vault_export_${System.currentTimeMillis()}").apply { mkdirs() }
+        val rawDbFile = File(tempDir, "temp_snapshot.db")
+        val zipFile = File(tempDir, "vault_unencrypted.zip")
+
+        try {
+            StructuredLogger.i("DatabaseBackupManager", "Checkpointing DB for password-protected vault export")
+            database.checkpoint()
+            database.vacuumInto(rawDbFile)
+
+            // Create ZIP archive containing DB and Preferences JSON
+            java.util.zip.ZipOutputStream(FileOutputStream(zipFile)).use { zos ->
+                // Entry 1: tele_vault.db
+                val dbEntry = java.util.zip.ZipEntry("tele_vault.db")
+                zos.putNextEntry(dbEntry)
+                FileInputStream(rawDbFile).use { it.copyTo(zos) }
+                zos.closeEntry()
+
+                // Entry 2: preferences.json
+                val prefEntry = java.util.zip.ZipEntry("preferences.json")
+                zos.putNextEntry(prefEntry)
+                zos.write(preferencesJson.toByteArray(Charsets.UTF_8))
+                zos.closeEntry()
+            }
+
+            // Encrypt the ZIP stream with user passphrase
+            FileInputStream(zipFile).use { zipIn ->
+                cryptoManager.encryptStreamWithPassword(zipIn, destinationOutputStream, password)
+            }
+            true
+        } catch (e: Exception) {
+            StructuredLogger.e("DatabaseBackupManager", "Failed to export password vault: ${e.message}", e)
+            false
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    data class ExtractedVault(
+        val databaseFile: File,
+        val preferencesJson: String?
+    )
+
+    /**
+     * Decrypts and unpacks a password-protected backup archive (.tvvault or .db.enc) from [sourceInputStream].
+     * Returns the extracted SQLite database and preferences JSON.
+     */
+    open suspend fun importVaultWithPassword(
+        sourceInputStream: java.io.InputStream,
+        password: CharArray,
+        targetOutputDir: File
+    ): ExtractedVault? = withContext(Dispatchers.IO) {
+        val tempDir = File(targetOutputDir, "vault_import_${System.currentTimeMillis()}").apply { mkdirs() }
+        val decryptedZip = File(tempDir, "vault_decrypted.zip")
+
+        try {
+            FileOutputStream(decryptedZip).use { decOut ->
+                cryptoManager.decryptStreamWithPassword(sourceInputStream, decOut, password)
+            }
+
+            if (!decryptedZip.exists() || decryptedZip.length() == 0L) {
+                return@withContext null
+            }
+
+            val targetDbFile = File(tempDir, "tele_vault_restored.db")
+            var prefJson: String? = null
+
+            java.util.zip.ZipInputStream(FileInputStream(decryptedZip)).use { zis ->
+                var entry = zis.nextEntry
+                while (entry != null) {
+                    when (entry.name) {
+                        "tele_vault.db" -> {
+                            FileOutputStream(targetDbFile).use { out -> zis.copyTo(out) }
+                        }
+                        "preferences.json" -> {
+                            val baos = java.io.ByteArrayOutputStream()
+                            zis.copyTo(baos)
+                            prefJson = String(baos.toByteArray(), Charsets.UTF_8)
+                        }
+                    }
+                    zis.closeEntry()
+                    entry = zis.nextEntry
+                }
+            }
+
+            if (targetDbFile.exists() && targetDbFile.length() > 0L) {
+                ExtractedVault(
+                    databaseFile = targetDbFile,
+                    preferencesJson = prefJson
+                )
+            } else {
+                null
+            }
+        } catch (e: Exception) {
+            StructuredLogger.e("DatabaseBackupManager", "Failed to import password vault: ${e.message}", e)
+            tempDir.deleteRecursively()
+            null
+        }
+    }
 }

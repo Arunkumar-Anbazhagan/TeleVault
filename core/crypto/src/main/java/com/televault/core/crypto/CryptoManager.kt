@@ -132,4 +132,92 @@ class CryptoManager internal constructor(
         SecureRandom().nextBytes(salt)
         return salt
     }
+
+    /**
+     * Encrypts [input] using AES-256-GCM derived from [passphrase] via PBKDF2WithHmacSHA256.
+     * Header format: [SALT_LENGTH (1 byte)] + [SALT (16 bytes)] + [IV (12 bytes)] + [Ciphertext + AuthTag].
+     */
+    fun encryptStreamWithPassword(
+        input: InputStream,
+        output: OutputStream,
+        passphrase: CharArray
+    ) {
+        val salt = generateSalt(16)
+        val keyBytes = deriveKeyFromPassphrase(passphrase, salt)
+        val secretKey = javax.crypto.spec.SecretKeySpec(keyBytes, "AES")
+        val iv = ByteArray(12)
+        SecureRandom().nextBytes(iv)
+
+        val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, secretKey, javax.crypto.spec.GCMParameterSpec(128, iv))
+
+        // Write header
+        output.write(salt.size)
+        output.write(salt)
+        output.write(iv)
+
+        val buffer = ByteArray(64 * 1024)
+        var bytesRead: Int
+        while (input.read(buffer).also { bytesRead = it } != -1) {
+            val chunk = cipher.update(buffer, 0, bytesRead)
+            if (chunk != null && chunk.isNotEmpty()) {
+                output.write(chunk)
+            }
+        }
+        val finalChunk = cipher.doFinal()
+        if (finalChunk != null && finalChunk.isNotEmpty()) {
+            output.write(finalChunk)
+        }
+        output.flush()
+    }
+
+    /**
+     * Decrypts [input] using AES-256-GCM derived from [passphrase] and reads the embedded salt and IV.
+     * Throws an exception if authentication fails or passphrase is wrong.
+     */
+    fun decryptStreamWithPassword(
+        input: InputStream,
+        output: OutputStream,
+        passphrase: CharArray
+    ) {
+        val saltLength = input.read()
+        if (saltLength <= 0 || saltLength > 64) {
+            throw IllegalArgumentException("Invalid backup format or corrupt salt length")
+        }
+        val salt = ByteArray(saltLength)
+        var readBytes = 0
+        while (readBytes < saltLength) {
+            val r = input.read(salt, readBytes, saltLength - readBytes)
+            if (r == -1) throw java.io.EOFException("Premature EOF reading salt")
+            readBytes += r
+        }
+
+        val iv = ByteArray(12)
+        readBytes = 0
+        while (readBytes < 12) {
+            val r = input.read(iv, readBytes, 12 - readBytes)
+            if (r == -1) throw java.io.EOFException("Premature EOF reading IV")
+            readBytes += r
+        }
+
+        val keyBytes = deriveKeyFromPassphrase(passphrase, salt)
+        val secretKey = javax.crypto.spec.SecretKeySpec(keyBytes, "AES")
+
+        val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(javax.crypto.Cipher.DECRYPT_MODE, secretKey, javax.crypto.spec.GCMParameterSpec(128, iv))
+
+        val buffer = ByteArray(64 * 1024)
+        var bytes: Int
+        while (input.read(buffer).also { bytes = it } != -1) {
+            val chunk = cipher.update(buffer, 0, bytes)
+            if (chunk != null && chunk.isNotEmpty()) {
+                output.write(chunk)
+            }
+        }
+        val finalChunk = cipher.doFinal()
+        if (finalChunk != null && finalChunk.isNotEmpty()) {
+            output.write(finalChunk)
+        }
+        output.flush()
+    }
 }

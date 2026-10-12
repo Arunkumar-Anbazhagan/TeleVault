@@ -332,6 +332,7 @@ class MultiBotUploadEngine @Inject constructor(
                 supergroupId.toLongOrNull()
             },
             destinationThreadId = threadId,
+            destinationTopic = item.destinationTopic,
             isUnencryptedImage = isUnencryptedImage,
             previewBytes = previewBytes,
             thumbnailBytes = thumbBytes

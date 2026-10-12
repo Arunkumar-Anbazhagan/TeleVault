@@ -25,7 +25,10 @@ data class BackupsUiState(
     val backups: List<BackupRecordEntity> = emptyList(),
     val latestPinnedBackup: BackupRecordEntity? = null,
     val supergroupId: String = "",
-    val statusMessage: String? = null
+    val statusMessage: String? = null,
+    val showCloudUploadPrompt: Boolean = false,
+    val lastExportedFileUri: android.net.Uri? = null,
+    val isBusy: Boolean = false
 )
 
 @HiltViewModel
@@ -33,22 +36,44 @@ class BackupsViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
     private val backupDao: BackupDao,
     private val workScheduler: WorkScheduler,
-    private val preferencesDataSource: TeleVaultPreferencesDataSource
+    private val preferencesDataSource: TeleVaultPreferencesDataSource,
+    private val databaseBackupManager: com.televault.core.work.backup.DatabaseBackupManager,
+    private val telegramUploadGateway: com.televault.core.telegram.gateway.TelegramUploadGateway,
+    private val tdlibChannelResolver: com.televault.core.telegram.tdlib.TdlibChannelResolver
 ) : ViewModel() {
 
     private val _statusMessage = MutableStateFlow<String?>(null)
+    private val _showCloudUploadPrompt = MutableStateFlow(false)
+    private val _lastExportedFileUri = MutableStateFlow<android.net.Uri?>(null)
+    private val _isBusy = MutableStateFlow(false)
 
+    @Suppress("UNCHECKED_CAST")
     val uiState: StateFlow<BackupsUiState> = combine(
-        backupDao.getAllFlow(),
-        preferencesDataSource.preferencesFlow,
-        _statusMessage
-    ) { backups, prefs, statusMsg ->
+        listOf(
+            backupDao.getAllFlow(),
+            preferencesDataSource.preferencesFlow,
+            _statusMessage,
+            _showCloudUploadPrompt,
+            _lastExportedFileUri,
+            _isBusy
+        )
+    ) { args ->
+        val backups = args[0] as List<BackupRecordEntity>
+        val prefs = args[1] as com.televault.core.data.datastore.UserPreferences
+        val statusMsg = args[2] as String?
+        val showPrompt = args[3] as Boolean
+        val uri = args[4] as android.net.Uri?
+        val busy = args[5] as Boolean
+
         val pinned = backups.firstOrNull { it.isPinned }
         BackupsUiState(
             backups = backups,
             latestPinnedBackup = pinned,
             supergroupId = prefs.supergroupChatId,
-            statusMessage = statusMsg
+            statusMessage = statusMsg,
+            showCloudUploadPrompt = showPrompt,
+            lastExportedFileUri = uri,
+            isBusy = busy
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), BackupsUiState())
 
@@ -58,6 +83,137 @@ class BackupsViewModel @Inject constructor(
         viewModelScope.launch {
             _statusMessage.value = "Backup task enqueued. Checking progress..."
         }
+    }
+
+    /**
+     * Exports encrypted vault with user password to the selected SAF Uri.
+     */
+    fun exportVaultToUri(uri: android.net.Uri, password: String) {
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            _isBusy.value = true
+            _statusMessage.value = "Packaging and encrypting backup archive..."
+
+            try {
+                val prefs = preferencesDataSource.preferencesFlow.first()
+                val json = serializePreferences(prefs)
+
+                context.contentResolver.openOutputStream(uri)?.use { outStream ->
+                    val success = databaseBackupManager.exportVaultWithPassword(
+                        destinationOutputStream = outStream,
+                        password = password.toCharArray(),
+                        preferencesJson = json
+                    )
+
+                    if (success) {
+                        _lastExportedFileUri.value = uri
+                        _showCloudUploadPrompt.value = true
+                        _statusMessage.value = "Backup exported successfully to selected storage!"
+                    } else {
+                        _statusMessage.value = "Failed to export backup. Please check disk permissions."
+                    }
+                }
+            } catch (e: Exception) {
+                StructuredLogger.e("BackupsViewModel", "Export error: ${e.message}", e)
+                _statusMessage.value = "Export failed: ${e.message}"
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun dismissCloudUploadPrompt() {
+        _showCloudUploadPrompt.value = false
+    }
+
+    /**
+     * Uploads the exported backup archive to Telegram cloud backup topic and pins it.
+     */
+    fun uploadExportedVaultToCloud() {
+        val uri = _lastExportedFileUri.value ?: return
+        _showCloudUploadPrompt.value = false
+
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            _isBusy.value = true
+            _statusMessage.value = "Uploading backup archive to Telegram cloud..."
+
+            try {
+                val tempEncFile = File(context.cacheDir, "cloud_vault_${System.currentTimeMillis()}.tvvault")
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    java.io.FileOutputStream(tempEncFile).use { output ->
+                        input.copyTo(output)
+                    }
+                }
+
+                val uploadItem = com.televault.core.telegram.gateway.UploadItem(
+                    id = "vault_backup_${System.currentTimeMillis()}",
+                    fileName = "TeleVault_Backup_${System.currentTimeMillis()}.tvvault",
+                    mimeType = "application/octet-stream",
+                    fileSizeBytes = tempEncFile.length(),
+                    caption = "🔒 <b>TeleVault Password-Protected Cloud Vault</b>\nTag: <code>#televault_backup_v1</code>\nExported: ${java.util.Date()}",
+                    inputStreamProvider = { java.io.FileInputStream(tempEncFile) },
+                    localFile = tempEncFile,
+                    destinationTopic = "Backups"
+                )
+
+                when (val result = telegramUploadGateway.uploadFile(uploadItem)) {
+                    is com.televault.core.common.model.AppResult.Success -> {
+                        _statusMessage.value = "Backup uploaded to Telegram! Pinning in chat..."
+                        val prefs = preferencesDataSource.preferencesFlow.first()
+                        val chatId = if (prefs.activeConnectionMode == "USER_ACCOUNT") {
+                            if (prefs.mtprotoTargetChatId != 0L) prefs.mtprotoTargetChatId else {
+                                (tdlibChannelResolver.getSavedMessagesChatId() as? com.televault.core.common.model.AppResult.Success)?.data ?: 0L
+                            }
+                        } else {
+                            prefs.supergroupChatId.toLongOrNull() ?: 0L
+                        }
+
+                        if (chatId != 0L) {
+                            tdlibChannelResolver.pinMessage(chatId, result.data.messageId)
+                        }
+                        _statusMessage.value = "Backup uploaded and pinned successfully to Telegram!"
+                    }
+                    is com.televault.core.common.model.AppResult.Error -> {
+                        _statusMessage.value = "Failed to upload to cloud: ${result.message}"
+                    }
+                    else -> Unit
+                }
+                tempEncFile.delete()
+            } catch (e: Exception) {
+                StructuredLogger.e("BackupsViewModel", "Cloud upload error: ${e.message}", e)
+                _statusMessage.value = "Cloud upload error: ${e.message}"
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    private fun serializePreferences(prefs: com.televault.core.data.datastore.UserPreferences): String {
+        return JSONObject().apply {
+            put("supergroupChatId", prefs.supergroupChatId)
+            put("dryRunMode", prefs.dryRunMode)
+            put("autoUploadNewMedia", prefs.autoUploadNewMedia)
+            put("requireWifi", prefs.requireWifi)
+            put("requireCharging", prefs.requireCharging)
+            put("hideRelativePath", prefs.hideRelativePath)
+            put("hideDeviceId", prefs.hideDeviceId)
+            put("captionTemplate", prefs.captionTemplate)
+            put("customBotApiServerUrl", prefs.customBotApiServerUrl)
+            put("enableSmartTagging", prefs.enableSmartTagging)
+            put("globalEncryptionEnabled", prefs.globalEncryptionEnabled)
+            put("backupTopicId", prefs.backupTopicId)
+            put("themeMode", prefs.themeMode)
+            put("onboardingCompleted", prefs.onboardingCompleted)
+            put("proxyEnabled", prefs.proxyEnabled)
+            put("proxyHost", prefs.proxyHost)
+            put("proxyPort", prefs.proxyPort)
+            put("proxyType", prefs.proxyType)
+            put("activeConnectionMode", prefs.activeConnectionMode)
+            put("telegramApiId", prefs.telegramApiId)
+            put("telegramApiHash", prefs.telegramApiHash)
+            put("mtprotoTargetChatId", prefs.mtprotoTargetChatId)
+            put("mtprotoTargetTitle", prefs.mtprotoTargetTitle)
+            put("exportedAt", System.currentTimeMillis())
+        }.toString(2)
     }
 
     fun exportSettings(stripTokens: Boolean = true): String {

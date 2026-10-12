@@ -55,6 +55,17 @@ fun BackupsScreen(
 ) {
     val uiState by viewModel.uiState.collectAsState()
     var exportedJson by remember { mutableStateOf<String?>(null) }
+    var showPasswordDialog by remember { mutableStateOf(false) }
+    var vaultPassword by remember { mutableStateOf("") }
+
+    val exportLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { uri ->
+        if (uri != null && vaultPassword.isNotBlank()) {
+            viewModel.exportVaultToUri(uri, vaultPassword)
+            vaultPassword = ""
+        }
+    }
 
     val dateFormat = remember { SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US) }
 
@@ -129,10 +140,14 @@ fun BackupsScreen(
                     Spacer(modifier = Modifier.height(12.dp))
 
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { exportedJson = viewModel.exportSettings(true) }) {
+                        Button(onClick = { showPasswordDialog = true }) {
                             Icon(Icons.Default.FileUpload, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("Export Settings")
+                            Text("Export Encrypted Vault")
+                        }
+
+                        OutlinedButton(onClick = { exportedJson = viewModel.exportSettings(true) }) {
+                            Text("Export Settings (JSON)")
                         }
                     }
                 }
@@ -202,6 +217,73 @@ fun BackupsScreen(
                 }
             }
         }
+    }
+
+    // Password Entry Dialog before picking storage location
+    if (showPasswordDialog) {
+        AlertDialog(
+            onDismissRequest = { showPasswordDialog = false },
+            title = { Text("Set Backup Vault Password", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Enter a password to encrypt this backup. You will need this password to restore your files, database, and settings on another device.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    androidx.compose.material3.OutlinedTextField(
+                        value = vaultPassword,
+                        onValueChange = { vaultPassword = it },
+                        label = { Text("Encryption Password") },
+                        singleLine = true,
+                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (vaultPassword.isNotBlank()) {
+                            showPasswordDialog = false
+                            exportLauncher.launch("TeleVault_Backup_${System.currentTimeMillis()}.tvvault")
+                        }
+                    },
+                    enabled = vaultPassword.isNotBlank()
+                ) {
+                    Text("Select Save Location")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPasswordDialog = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    // Popup after saving to local storage: prompt to upload to cloud and pin in chat
+    if (uiState.showCloudUploadPrompt) {
+        AlertDialog(
+            onDismissRequest = viewModel::dismissCloudUploadPrompt,
+            icon = { Icon(Icons.Default.CloudDone, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+            title = { Text("Upload Backup to Cloud?", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "Your backup vault was saved locally. Would you like to upload it to Telegram Cloud and pin it in your backup section so you can easily restore it from any device?",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                Button(onClick = viewModel::uploadExportedVaultToCloud) {
+                    Text("Upload & Pin in Cloud")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = viewModel::dismissCloudUploadPrompt) {
+                    Text("No, Keep Local Only")
+                }
+            }
+        )
     }
 
     if (exportedJson != null) {

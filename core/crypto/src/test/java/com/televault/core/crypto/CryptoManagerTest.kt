@@ -72,4 +72,49 @@ class CryptoManagerTest {
         assertEquals(32, key1.size) // 256 bits
         assertArrayEquals(key1, key2)
     }
+
+    @Test
+    fun testPasswordStreamEncryptionRoundtrip() {
+        val payload = "Confidential TeleVault Backup DB Payload with Credentials and Topics".toByteArray(Charsets.UTF_8)
+        val password = "MySecureSuperSecretPassword".toCharArray()
+
+        val encryptedOut = ByteArrayOutputStream()
+        cryptoManager.encryptStreamWithPassword(
+            input = ByteArrayInputStream(payload),
+            output = encryptedOut,
+            passphrase = password
+        )
+
+        val encryptedBytes = encryptedOut.toByteArray()
+
+        val decryptedOut = ByteArrayOutputStream()
+        cryptoManager.decryptStreamWithPassword(
+            input = ByteArrayInputStream(encryptedBytes),
+            output = decryptedOut,
+            passphrase = password
+        )
+
+        assertArrayEquals(payload, decryptedOut.toByteArray())
+    }
+
+    @Test(expected = Exception::class)
+    fun testPasswordStreamDecryptionWithWrongPasswordFails() {
+        val payload = "Protected Data".toByteArray(Charsets.UTF_8)
+        val correctPassword = "CorrectPassword123".toCharArray()
+        val wrongPassword = "WrongPassword999".toCharArray()
+
+        val encryptedOut = ByteArrayOutputStream()
+        cryptoManager.encryptStreamWithPassword(
+            input = ByteArrayInputStream(payload),
+            output = encryptedOut,
+            passphrase = correctPassword
+        )
+
+        val decryptedOut = ByteArrayOutputStream()
+        cryptoManager.decryptStreamWithPassword(
+            input = ByteArrayInputStream(encryptedOut.toByteArray()),
+            output = decryptedOut,
+            passphrase = wrongPassword
+        )
+    }
 }

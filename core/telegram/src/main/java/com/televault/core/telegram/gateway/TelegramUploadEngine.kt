@@ -14,6 +14,7 @@ data class UploadItem(
     val localFile: File? = null,
     val destinationChatId: Long? = null,
     val destinationThreadId: Long? = null,
+    val destinationTopic: String? = null,
     val isUnencryptedImage: Boolean = false,
     val previewBytes: ByteArray? = null,
     val thumbnailBytes: ByteArray? = null

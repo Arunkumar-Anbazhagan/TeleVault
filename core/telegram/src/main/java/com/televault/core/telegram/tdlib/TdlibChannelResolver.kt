@@ -114,7 +114,7 @@ open class TdlibChannelResolver @Inject constructor(
     /**
      * Resolves a forum topic ID by name in a supergroup.
      */
-    suspend fun resolveTopicThreadId(chatId: Long, topicName: String): AppResult<Long?> {
+    open suspend fun resolveTopicThreadId(chatId: Long, topicName: String): AppResult<Long?> {
         val topicsResult = clientManager.executeSuspend(
             TdApi.GetForumTopics(
                 chatId,
@@ -135,6 +135,64 @@ open class TdlibChannelResolver @Inject constructor(
             }
             is AppResult.Error -> AppResult.Error(topicsResult.exception, "Failed to resolve forum topics: ${topicsResult.message}")
             else -> AppResult.Error(IllegalStateException("Unknown response when resolving forum topics"))
+        }
+    }
+
+    /**
+     * Resolves a forum topic ID by name in a supergroup, or creates a new topic if missing.
+     */
+    open suspend fun getOrCreateTopic(chatId: Long, topicName: String): AppResult<Long?> {
+        if (topicName.isBlank() || topicName.equals("General", ignoreCase = true)) {
+            return AppResult.Success(null)
+        }
+
+        when (val res = resolveTopicThreadId(chatId, topicName)) {
+            is AppResult.Success -> {
+                if (res.data != null) return AppResult.Success(res.data)
+            }
+            else -> Unit
+        }
+
+        // Create new forum topic in supergroup
+        StructuredLogger.i("TdlibChannelResolver", "Creating forum topic '$topicName' in chatId=$chatId")
+        val createQuery = TdApi.CreateForumTopic(
+            chatId,
+            topicName,
+            false, // isNameImplicit
+            TdApi.ForumTopicIcon(0x6FB9F0, 0L)
+        )
+
+        return when (val createRes = clientManager.executeSuspend(createQuery)) {
+            is AppResult.Success -> {
+                val topicId = createRes.data.forumTopicId.toLong()
+                StructuredLogger.i("TdlibChannelResolver", "Created forum topic '$topicName' with ID=$topicId")
+                AppResult.Success(topicId)
+            }
+            is AppResult.Error -> {
+                StructuredLogger.w("TdlibChannelResolver", "Could not create topic '$topicName': ${createRes.message}, falling back to general")
+                AppResult.Success(null)
+            }
+            else -> AppResult.Success(null)
+        }
+    }
+
+    /**
+     * Pins a message in a chat or supergroup topic.
+     */
+    open suspend fun pinMessage(chatId: Long, messageId: Long): AppResult<Unit> {
+        val pinQuery = TdApi.PinChatMessage(
+            chatId,
+            messageId,
+            false, // disableNotification
+            false // onlyForSelf
+        )
+        return when (val res = clientManager.executeSuspend(pinQuery)) {
+            is AppResult.Success -> AppResult.Success(Unit)
+            is AppResult.Error -> {
+                StructuredLogger.w("TdlibChannelResolver", "Failed to pin message $messageId: ${res.message}")
+                res
+            }
+            else -> AppResult.Error(RuntimeException("Failed to pin message"), "Failed to pin message")
         }
     }
 }

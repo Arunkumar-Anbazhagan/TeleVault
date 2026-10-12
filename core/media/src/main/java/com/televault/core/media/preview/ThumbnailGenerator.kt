@@ -59,13 +59,15 @@ open class ThumbnailGenerator @Inject constructor() {
         }
 
         return try {
+            val ext = sourceFile.extension.lowercase()
+            val isImage = mimeType.startsWith("image/", ignoreCase = true) ||
+                    ext in listOf("jpg", "jpeg", "png", "webp", "bmp", "heic", "heif", "gif")
+            val isVideo = mimeType.startsWith("video/", ignoreCase = true) ||
+                    ext in listOf("mp4", "mkv", "mov", "avi", "webm", "3gp", "ts")
+
             val bitmap = when {
-                mimeType.startsWith("image/", ignoreCase = true) -> {
-                    extractImageBitmap(sourceFile)
-                }
-                mimeType.startsWith("video/", ignoreCase = true) -> {
-                    extractVideoBitmap(sourceFile)
-                }
+                isImage -> extractImageBitmap(sourceFile)
+                isVideo -> extractVideoBitmap(sourceFile)
                 else -> null
             } ?: return null
 

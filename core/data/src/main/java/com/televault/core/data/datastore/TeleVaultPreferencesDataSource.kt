@@ -167,4 +167,32 @@ open class TeleVaultPreferencesDataSource internal constructor(
             it[Keys.MTPROTO_TARGET_TITLE] = title
         }
     }
+
+    suspend fun restoreAllPreferences(prefs: UserPreferences) {
+        context?.dataStore?.edit {
+            it[Keys.SUPERGROUP_CHAT_ID] = prefs.supergroupChatId
+            it[Keys.DRY_RUN_MODE] = prefs.dryRunMode
+            it[Keys.AUTO_UPLOAD_NEW_MEDIA] = prefs.autoUploadNewMedia
+            it[Keys.REQUIRE_WIFI] = prefs.requireWifi
+            it[Keys.REQUIRE_CHARGING] = prefs.requireCharging
+            it[Keys.HIDE_RELATIVE_PATH] = prefs.hideRelativePath
+            it[Keys.HIDE_DEVICE_ID] = prefs.hideDeviceId
+            it[Keys.CAPTION_TEMPLATE] = prefs.captionTemplate
+            it[Keys.CUSTOM_BOT_API_SERVER_URL] = prefs.customBotApiServerUrl
+            it[Keys.ENABLE_SMART_TAGGING] = prefs.enableSmartTagging
+            it[Keys.GLOBAL_ENCRYPTION_ENABLED] = prefs.globalEncryptionEnabled
+            it[Keys.BACKUP_TOPIC_ID] = prefs.backupTopicId
+            it[Keys.THEME_MODE] = prefs.themeMode
+            it[Keys.ONBOARDING_COMPLETED] = prefs.onboardingCompleted
+            it[Keys.PROXY_ENABLED] = prefs.proxyEnabled
+            it[Keys.PROXY_HOST] = prefs.proxyHost
+            it[Keys.PROXY_PORT] = prefs.proxyPort
+            it[Keys.PROXY_TYPE] = prefs.proxyType
+            it[Keys.ACTIVE_CONNECTION_MODE] = prefs.activeConnectionMode
+            it[Keys.TELEGRAM_API_ID] = prefs.telegramApiId
+            it[Keys.TELEGRAM_API_HASH] = prefs.telegramApiHash
+            it[Keys.MTPROTO_TARGET_CHAT_ID] = prefs.mtprotoTargetChatId
+            it[Keys.MTPROTO_TARGET_TITLE] = prefs.mtprotoTargetTitle
+        }
+    }
 }

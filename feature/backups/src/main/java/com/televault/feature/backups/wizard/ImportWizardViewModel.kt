@@ -38,6 +38,7 @@ data class ImportWizardUiState(
     val currentStep: WizardStep = WizardStep.SELECT_SOURCE,
     val isLoading: Boolean = false,
     val statusMessage: String? = null,
+    val requiresPassword: Boolean = false,
     val previewFileCount: Int = 0,
     val previewTotalBytes: Long = 0L,
     val stagedEntities: List<MediaFileEntity> = emptyList(),
@@ -60,6 +61,8 @@ class ImportWizardViewModel @Inject constructor(
 
     private val treeBuilder = VfsDirectoryTreeBuilder()
     private var stagedDbFile: File? = null
+    private var pendingImportFile: File? = null
+    private var stagedPreferencesJson: String? = null
 
     /**
      * Searches Telegram Saved Messages / active chat for the latest #televault_backup_v1 message.
@@ -127,11 +130,12 @@ class ImportWizardViewModel @Inject constructor(
             } else {
                 // If remote file path not locally cached yet, fallback to local backup directory
                 val backupsDir = File(context.filesDir, "backups")
-                backupsDir.listFiles()?.filter { it.name.endsWith(".db.enc") }?.maxByOrNull { it.lastModified() }
+                backupsDir.listFiles()?.filter { it.name.endsWith(".db.enc") || it.name.endsWith(".tvvault") }?.maxByOrNull { it.lastModified() }
             }
 
             if (file != null && file.exists()) {
-                processEncryptedBackupFile(file)
+                pendingImportFile = file
+                _uiState.update { it.copy(isLoading = false, requiresPassword = true, statusMessage = "Backup found. Please enter password to decrypt.") }
             } else {
                 _uiState.update { it.copy(isLoading = false, statusMessage = "Could not locate downloaded backup file on disk.") }
             }
@@ -146,14 +150,15 @@ class ImportWizardViewModel @Inject constructor(
             _uiState.update { it.copy(isLoading = true, statusMessage = "Reading imported backup file...") }
 
             try {
-                val tempEncFile = File(context.cacheDir, "temp_import_${System.currentTimeMillis()}.db.enc")
+                val tempEncFile = File(context.cacheDir, "temp_import_${System.currentTimeMillis()}.tvvault")
                 context.contentResolver.openInputStream(uri)?.use { inStream ->
                     FileOutputStream(tempEncFile).use { outStream ->
                         inStream.copyTo(outStream)
                     }
                 }
 
-                processEncryptedBackupFile(tempEncFile)
+                pendingImportFile = tempEncFile
+                _uiState.update { it.copy(isLoading = false, requiresPassword = true, statusMessage = "Backup file loaded. Please enter password to decrypt.") }
             } catch (e: Exception) {
                 StructuredLogger.e("ImportWizardViewModel", "File read error: ${e.message}", e)
                 _uiState.update { it.copy(isLoading = false, statusMessage = "Failed to read selected file: ${e.message}") }
@@ -162,32 +167,74 @@ class ImportWizardViewModel @Inject constructor(
     }
 
     /**
-     * Decrypts the .db.enc file using Tink AEAD and inspects table counts.
+     * Submits password to decrypt the pending backup vault.
      */
-    private suspend fun processEncryptedBackupFile(encryptedFile: File) = withContext(Dispatchers.IO) {
-        _uiState.update { it.copy(isLoading = true, statusMessage = "Decrypting database snapshot with Tink AEAD...") }
+    fun decryptPendingBackupWithPassword(password: String) {
+        val file = pendingImportFile ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            _uiState.update { it.copy(isLoading = true, statusMessage = "Decrypting backup archive...") }
 
-        val decryptedStagingDb = File(context.cacheDir, "staging_restore_${System.currentTimeMillis()}.db")
-        val decrypted = databaseBackupManager.decryptBackupFile(encryptedFile, decryptedStagingDb)
+            try {
+                // First attempt: Password-protected ZIP vault (.tvvault)
+                val extracted = java.io.FileInputStream(file).use { inStream ->
+                    databaseBackupManager.importVaultWithPassword(
+                        sourceInputStream = inStream,
+                        password = password.toCharArray(),
+                        targetOutputDir = context.cacheDir
+                    )
+                }
 
-        if (!decrypted || !decryptedStagingDb.exists()) {
-            _uiState.update { it.copy(isLoading = false, statusMessage = "Decryption failed. The backup file may be corrupt or encrypted with a different key.") }
-            return@withContext
-        }
+                if (extracted != null && extracted.databaseFile.exists()) {
+                    stagedDbFile = extracted.databaseFile
+                    stagedPreferencesJson = extracted.preferencesJson
+                    val entities = inspectStagedDatabase(extracted.databaseFile)
+                    val totalBytes = entities.sumOf { it.fileSizeBytes }
 
-        stagedDbFile = decryptedStagingDb
-        val entities = inspectStagedDatabase(decryptedStagingDb)
+                    _uiState.update {
+                        it.copy(
+                            isLoading = false,
+                            requiresPassword = false,
+                            currentStep = WizardStep.DECRYPT_PREVIEW,
+                            statusMessage = "Decryption successful! Found ${entities.size} files in backup.",
+                            previewFileCount = entities.size,
+                            previewTotalBytes = totalBytes,
+                            stagedEntities = entities
+                        )
+                    }
+                    return@launch
+                }
 
-        val totalBytes = entities.sumOf { it.fileSizeBytes }
-        _uiState.update {
-            it.copy(
-                isLoading = false,
-                currentStep = WizardStep.DECRYPT_PREVIEW,
-                statusMessage = null,
-                previewFileCount = entities.size,
-                previewTotalBytes = totalBytes,
-                stagedEntities = entities
-            )
+                // Second attempt fallback: Tink Keystore .db.enc
+                val decryptedStagingDb = File(context.cacheDir, "staging_restore_${System.currentTimeMillis()}.db")
+                val tinkDecrypted = databaseBackupManager.decryptBackupFile(file, decryptedStagingDb)
+                if (tinkDecrypted && decryptedStagingDb.exists()) {
+                    stagedDbFile = decryptedStagingDb
+                    val entities = inspectStagedDatabase(decryptedStagingDb)
+                    val totalBytes = entities.sumOf { it.fileSizeBytes }
+                    _uiState.update {
+                        it.copy(
+                            isLoading = false,
+                            requiresPassword = false,
+                            currentStep = WizardStep.DECRYPT_PREVIEW,
+                            statusMessage = "Decryption successful via device key! Found ${entities.size} files.",
+                            previewFileCount = entities.size,
+                            previewTotalBytes = totalBytes,
+                            stagedEntities = entities
+                        )
+                    }
+                    return@launch
+                }
+
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        statusMessage = "Incorrect password or corrupt backup file. Please try again."
+                    )
+                }
+            } catch (e: Exception) {
+                StructuredLogger.e("ImportWizardViewModel", "Decryption error: ${e.message}", e)
+                _uiState.update { it.copy(isLoading = false, statusMessage = "Decryption failed: ${e.message}") }
+            }
         }
     }
 
@@ -248,6 +295,42 @@ class ImportWizardViewModel @Inject constructor(
 
             for (entity in toInsert) {
                 mediaFileDao.upsert(entity)
+            }
+
+            // Restore preferences and credentials if included in the vault
+            stagedPreferencesJson?.let { jsonStr ->
+                try {
+                    val obj = org.json.JSONObject(jsonStr)
+                    val restoredPrefs = com.televault.core.data.datastore.UserPreferences(
+                        supergroupChatId = obj.optString("supergroupChatId", ""),
+                        dryRunMode = obj.optBoolean("dryRunMode", false),
+                        autoUploadNewMedia = obj.optBoolean("autoUploadNewMedia", false),
+                        requireWifi = obj.optBoolean("requireWifi", true),
+                        requireCharging = obj.optBoolean("requireCharging", false),
+                        hideRelativePath = obj.optBoolean("hideRelativePath", false),
+                        hideDeviceId = obj.optBoolean("hideDeviceId", false),
+                        captionTemplate = obj.optString("captionTemplate", com.televault.core.common.util.CaptionBuilder.DEFAULT_TEMPLATE),
+                        customBotApiServerUrl = obj.optString("customBotApiServerUrl", ""),
+                        enableSmartTagging = obj.optBoolean("enableSmartTagging", false),
+                        globalEncryptionEnabled = obj.optBoolean("globalEncryptionEnabled", false),
+                        backupTopicId = obj.optLong("backupTopicId", 0L),
+                        themeMode = obj.optString("themeMode", "SYSTEM"),
+                        onboardingCompleted = obj.optBoolean("onboardingCompleted", true),
+                        proxyEnabled = obj.optBoolean("proxyEnabled", false),
+                        proxyHost = obj.optString("proxyHost", ""),
+                        proxyPort = obj.optInt("proxyPort", 1080),
+                        proxyType = obj.optString("proxyType", "SOCKS"),
+                        activeConnectionMode = obj.optString("activeConnectionMode", "USER_ACCOUNT"),
+                        telegramApiId = obj.optInt("telegramApiId", 0),
+                        telegramApiHash = obj.optString("telegramApiHash", ""),
+                        mtprotoTargetChatId = obj.optLong("mtprotoTargetChatId", 0L),
+                        mtprotoTargetTitle = obj.optString("mtprotoTargetTitle", "Saved Messages")
+                    )
+                    preferencesDataSource.restoreAllPreferences(restoredPrefs)
+                    StructuredLogger.i("ImportWizardViewModel", "Restored all preferences and credentials from backup vault")
+                } catch (e: Exception) {
+                    StructuredLogger.w("ImportWizardViewModel", "Failed to restore preferences: ${e.message}")
+                }
             }
 
             // Clean up staging database file

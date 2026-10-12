@@ -104,41 +104,84 @@ open class TdLibAuthManager @Inject constructor(
     }
 
     suspend fun sendPhoneNumber(phone: String): AppResult<Unit> {
-        val query = TdApi.SetAuthenticationPhoneNumber(phone, null)
+        val sanitizedPhone = phone.trim().replace(" ", "").replace("-", "")
+        if (!sanitizedPhone.startsWith("+") || sanitizedPhone.length < 8 || !sanitizedPhone.drop(1).all { it.isDigit() }) {
+            val err = "Invalid phone number format. Must start with '+' followed by country code (e.g. +14155552671)"
+            _authState.value = TdLibAuthState.Error(err)
+            return AppResult.Error(IllegalArgumentException(err), err)
+        }
+
+        val query = TdApi.SetAuthenticationPhoneNumber(sanitizedPhone, null)
         return when (val result = clientManager.executeSuspend(query)) {
             is AppResult.Success -> {
                 _authState.value = TdLibAuthState.AwaitingCode(isCodeSent = true)
                 AppResult.Success(Unit)
             }
             is AppResult.Error -> {
-                _authState.value = TdLibAuthState.Error(result.message)
-                result
+                val userMsg = mapTdLibAuthError(result.message)
+                _authState.value = TdLibAuthState.Error(userMsg)
+                AppResult.Error(result.exception, userMsg)
             }
             else -> AppResult.Error(RuntimeException("Failed to set phone number"), "Failed to set phone number")
         }
     }
 
     suspend fun sendCode(code: String): AppResult<Unit> {
-        val query = TdApi.CheckAuthenticationCode(code.trim())
+        val trimmed = code.trim()
+        if (trimmed.isBlank() || trimmed.length < 3) {
+            val err = "Please enter the complete verification code"
+            _authState.value = TdLibAuthState.Error(err)
+            return AppResult.Error(IllegalArgumentException(err), err)
+        }
+
+        val query = TdApi.CheckAuthenticationCode(trimmed)
         return when (val result = clientManager.executeSuspend(query)) {
             is AppResult.Success -> AppResult.Success(Unit)
             is AppResult.Error -> {
-                StructuredLogger.e("TdLibAuthManager", "Invalid OTP code: ${result.message}")
-                result
+                val userMsg = mapTdLibAuthError(result.message)
+                StructuredLogger.e("TdLibAuthManager", "Invalid OTP code: $userMsg")
+                _authState.value = TdLibAuthState.Error(userMsg)
+                AppResult.Error(result.exception, userMsg)
             }
             else -> AppResult.Error(RuntimeException("Failed to check code"), "Failed to check code")
         }
     }
 
     suspend fun sendPassword(password: String): AppResult<Unit> {
+        if (password.isEmpty()) {
+            val err = "Password cannot be empty"
+            _authState.value = TdLibAuthState.Error(err)
+            return AppResult.Error(IllegalArgumentException(err), err)
+        }
+
         val query = TdApi.CheckAuthenticationPassword(password)
         return when (val result = clientManager.executeSuspend(query)) {
             is AppResult.Success -> AppResult.Success(Unit)
             is AppResult.Error -> {
-                StructuredLogger.e("TdLibAuthManager", "Invalid 2FA password: ${result.message}")
-                result
+                val userMsg = mapTdLibAuthError(result.message)
+                StructuredLogger.e("TdLibAuthManager", "Invalid 2FA password: $userMsg")
+                _authState.value = TdLibAuthState.Error(userMsg)
+                AppResult.Error(result.exception, userMsg)
             }
             else -> AppResult.Error(RuntimeException("Failed to check password"), "Failed to check password")
+        }
+    }
+
+    private fun mapTdLibAuthError(rawMessage: String): String {
+        return when {
+            rawMessage.contains("PHONE_NUMBER_INVALID", ignoreCase = true) ->
+                "Invalid phone number. Ensure it includes '+' and the correct international country code."
+            rawMessage.contains("PHONE_CODE_INVALID", ignoreCase = true) ->
+                "Incorrect verification code. Please check your Telegram chat or SMS."
+            rawMessage.contains("PHONE_CODE_EXPIRED", ignoreCase = true) ->
+                "Verification code has expired. Please request a new code."
+            rawMessage.contains("PASSWORD_HASH_INVALID", ignoreCase = true) ->
+                "Incorrect two-factor authentication (2FA) cloud password."
+            rawMessage.contains("FLOOD_WAIT", ignoreCase = true) ->
+                "Too many attempts. Telegram has placed a temporary rate limit. Please wait a few minutes before retrying."
+            rawMessage.contains("API_ID_INVALID", ignoreCase = true) ->
+                "The Telegram API ID or API Hash is invalid. Check your credentials on my.telegram.org."
+            else -> rawMessage
         }
     }
 

@@ -78,7 +78,13 @@ class TelegramUploadGateway @Inject constructor(
             }
         }
 
-        val targetThreadId = task.destinationThreadId ?: if (preferredTopicId != 0L) preferredTopicId else null
+        val targetThreadId = task.destinationThreadId
+            ?: if (!task.destinationTopic.isNullOrBlank()) {
+                when (val topicRes = tdlibChannelResolver.getOrCreateTopic(targetChatId, task.destinationTopic)) {
+                    is AppResult.Success -> topicRes.data
+                    else -> if (preferredTopicId != 0L) preferredTopicId else null
+                }
+            } else if (preferredTopicId != 0L) preferredTopicId else null
 
         // Resolve absolute file path for TDLib
         var tempFile: File? = null
