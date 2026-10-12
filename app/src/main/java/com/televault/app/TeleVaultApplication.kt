@@ -35,8 +35,12 @@ class TeleVaultApplication : Application(), Configuration.Provider {
         super.onCreate()
         StructuredLogger.i("TeleVaultApplication", "TeleVault application starting")
 
-        // Schedule periodic database backup every 6 hours
-        workScheduler.schedulePeriodicBackups(intervalHours = 6)
+        // Schedule periodic database backup every 6 hours safely
+        try {
+            workScheduler.schedulePeriodicBackups(intervalHours = 6)
+        } catch (e: Exception) {
+            StructuredLogger.e("TeleVaultApplication", "Failed to schedule periodic backups: ${e.message}", e)
+        }
 
         // Register ContentObserver if auto-upload is enabled
         appScope.launch {

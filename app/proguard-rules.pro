@@ -44,3 +44,18 @@
 -keep class * extends androidx.work.Worker { *; }
 -keep class * extends androidx.work.ListenableWorker { *; }
 -keep class * extends androidx.work.CoroutineWorker { *; }
+
+# TDLib (Native JNI bindings)
+-keep class org.drinkless.tdlib.** { *; }
+-dontwarn org.drinkless.tdlib.**
+
+# Navigation Destinations
+-keep class com.televault.app.navigation.** { *; }
+-keep class * implements kotlinx.serialization.KSerializer { *; }
+
+# ViewModels & Hilt
+-keep class * extends androidx.lifecycle.ViewModel { *; }
+
+# OkHttp DoH
+-keep class okhttp3.dnsoverhttps.** { *; }
+

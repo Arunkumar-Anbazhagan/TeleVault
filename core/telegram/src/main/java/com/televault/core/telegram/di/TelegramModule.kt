@@ -6,8 +6,6 @@ import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import java.net.InetSocketAddress
 import java.net.Proxy
@@ -31,19 +29,25 @@ object TelegramModule {
             .writeTimeout(180, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
 
-        // Read initial proxy configuration
-        val prefs = runBlocking {
-            runCatching { preferencesDataSource.preferencesFlow.first() }.getOrNull()
-        }
-        if (prefs != null && prefs.proxyEnabled && prefs.proxyHost.isNotBlank()) {
-            val proxyType = if (prefs.proxyType.equals("HTTP", ignoreCase = true)) {
-                Proxy.Type.HTTP
-            } else {
-                Proxy.Type.SOCKS
+        // Dynamic non-blocking proxy resolution
+        builder.proxySelector(object : java.net.ProxySelector() {
+            override fun select(uri: java.net.URI?): List<Proxy> {
+                val prefs = preferencesDataSource.currentPreferences
+                if (prefs.proxyEnabled && prefs.proxyHost.isNotBlank()) {
+                    val proxyType = if (prefs.proxyType.equals("HTTP", ignoreCase = true)) {
+                        Proxy.Type.HTTP
+                    } else {
+                        Proxy.Type.SOCKS
+                    }
+                    return listOf(Proxy(proxyType, InetSocketAddress(prefs.proxyHost, prefs.proxyPort)))
+                }
+                return listOf(Proxy.NO_PROXY)
             }
-            val proxy = Proxy(proxyType, InetSocketAddress(prefs.proxyHost, prefs.proxyPort))
-            builder.proxy(proxy)
-        }
+
+            override fun connectFailed(uri: java.net.URI?, sa: java.net.SocketAddress?, ioe: java.io.IOException?) {
+                com.televault.core.common.util.StructuredLogger.w("TelegramModule", "Proxy connection failed for $uri: ${ioe?.message}")
+            }
+        })
 
         return builder.build()
     }

@@ -22,7 +22,7 @@ class WorkScheduler @Inject constructor(
     @ApplicationContext private val context: Context
 ) {
 
-    private val workManager = WorkManager.getInstance(context)
+    private val workManager by lazy { WorkManager.getInstance(context) }
 
     companion object {
         const val UNIQUE_UPLOAD_WORK = "televault_upload_work"

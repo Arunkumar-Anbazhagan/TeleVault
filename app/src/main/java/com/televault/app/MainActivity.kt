@@ -64,11 +64,9 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun TeleVaultApp(preferencesDataSource: TeleVaultPreferencesDataSource) {
     val navController = rememberNavController()
-    val prefs by preferencesDataSource.preferencesFlow.collectAsState(initial = null)
+    val prefs by preferencesDataSource.preferencesFlow.collectAsState(initial = preferencesDataSource.currentPreferences)
 
-    if (prefs == null) return
-
-    val startDestination: Any = if (prefs!!.onboardingCompleted) {
+    val startDestination: Any = if (prefs.onboardingCompleted) {
         DashboardDestination
     } else {
         OnboardingDestination

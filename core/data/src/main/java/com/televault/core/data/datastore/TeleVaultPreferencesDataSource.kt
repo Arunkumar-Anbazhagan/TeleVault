@@ -12,7 +12,10 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.televault.core.common.util.CaptionBuilder
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -47,17 +50,17 @@ data class UserPreferences(
 )
 
 @Singleton
-open class TeleVaultPreferencesDataSource {
-    private var context: Context? = null
-
+open class TeleVaultPreferencesDataSource internal constructor(
+    private val context: Context?,
+    @Suppress("UNUSED_PARAMETER") dummy: Any?
+) {
     @Inject
-    constructor(@ApplicationContext context: Context) {
-        this.context = context
-    }
+    constructor(@ApplicationContext context: Context) : this(context, null)
 
-    constructor() {
-        this.context = null
-    }
+    constructor() : this(null, null)
+
+    private val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO + kotlinx.coroutines.SupervisorJob())
+
     private object Keys {
         val SUPERGROUP_CHAT_ID = stringPreferencesKey("supergroup_chat_id")
         val DRY_RUN_MODE = booleanPreferencesKey("dry_run_mode")
@@ -112,7 +115,16 @@ open class TeleVaultPreferencesDataSource {
             mtprotoTargetChatId = prefs[Keys.MTPROTO_TARGET_CHAT_ID] ?: 0L,
             mtprotoTargetTitle = prefs[Keys.MTPROTO_TARGET_TITLE] ?: "Saved Messages"
         )
-    } ?: kotlinx.coroutines.flow.emptyFlow()
+    } ?: kotlinx.coroutines.flow.flowOf(UserPreferences())
+
+    open val preferencesStateFlow: kotlinx.coroutines.flow.StateFlow<UserPreferences> = preferencesFlow.stateIn(
+        scope = scope,
+        started = kotlinx.coroutines.flow.SharingStarted.Eagerly,
+        initialValue = UserPreferences()
+    )
+
+    open val currentPreferences: UserPreferences
+        get() = preferencesStateFlow.value
 
     suspend fun setSupergroupChatId(chatId: String) { context?.dataStore?.edit { it[Keys.SUPERGROUP_CHAT_ID] = chatId } }
     suspend fun setDryRunMode(enabled: Boolean) { context?.dataStore?.edit { it[Keys.DRY_RUN_MODE] = enabled } }
