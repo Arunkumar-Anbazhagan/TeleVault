@@ -40,6 +40,7 @@ open class TdlibUploadEngine @Inject constructor(
         fileName: String,
         mimeType: String,
         caption: String? = null,
+        thumbnailPath: String? = null,
         onProgress: ((uploadedBytes: Long, totalBytes: Long) -> Unit)? = null
     ): AppResult<TdlibUploadResult> = coroutineScope {
         val file = File(filePath)
@@ -50,12 +51,26 @@ open class TdlibUploadEngine @Inject constructor(
         // Format rich caption entities via TDLib HTML parser
         val formattedCaption = parseCaption(caption)
 
-        // Generate thumbnail for media files (images and videos)
+        // Generate or resolve thumbnail for media files (images and videos)
         val cacheDir = context?.cacheDir ?: File(System.getProperty("java.io.tmpdir") ?: ".")
+        var tempThumbFile: File? = null
         val thumbResult = try {
-            thumbnailGenerator.generateThumbnail(file, mimeType, cacheDir)
+            if (!thumbnailPath.isNullOrBlank() && File(thumbnailPath).exists()) {
+                val tFile = File(thumbnailPath)
+                tempThumbFile = tFile
+                // Resolve dimensions if possible or default to 320x320
+                val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                android.graphics.BitmapFactory.decodeFile(tFile.absolutePath, bounds)
+                val w = if (bounds.outWidth > 0) bounds.outWidth else 320
+                val h = if (bounds.outHeight > 0) bounds.outHeight else 320
+                ThumbnailGenerator.ThumbnailResult(tFile, w, h)
+            } else {
+                val generated = thumbnailGenerator.generateThumbnail(file, mimeType, cacheDir)
+                if (generated != null) tempThumbFile = generated.file
+                generated
+            }
         } catch (e: Exception) {
-            StructuredLogger.w("TdlibUploadEngine", "Thumbnail generation failed: ${e.message}")
+            StructuredLogger.w("TdlibUploadEngine", "Thumbnail resolution failed: ${e.message}")
             null
         }
 

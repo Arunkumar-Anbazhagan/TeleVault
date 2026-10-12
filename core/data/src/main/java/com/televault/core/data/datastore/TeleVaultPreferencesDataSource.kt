@@ -46,7 +46,9 @@ data class UserPreferences(
     val telegramApiId: Int = 0,
     val telegramApiHash: String = "",
     val mtprotoTargetChatId: Long = 0L,
-    val mtprotoTargetTitle: String = "Saved Messages"
+    val mtprotoTargetTitle: String = "Saved Messages",
+    val mtprotoTargetType: String = "SAVED_MESSAGES", // "SAVED_MESSAGES", "CHANNEL", or "SUPERGROUP"
+    val uploadPreviewsEnabled: Boolean = true
 )
 
 @Singleton
@@ -87,6 +89,8 @@ open class TeleVaultPreferencesDataSource internal constructor(
         val TELEGRAM_API_HASH = stringPreferencesKey("telegram_api_hash")
         val MTPROTO_TARGET_CHAT_ID = longPreferencesKey("mtproto_target_chat_id")
         val MTPROTO_TARGET_TITLE = stringPreferencesKey("mtproto_target_title")
+        val MTPROTO_TARGET_TYPE = stringPreferencesKey("mtproto_target_type")
+        val UPLOAD_PREVIEWS_ENABLED = booleanPreferencesKey("upload_previews_enabled")
     }
 
     open val preferencesFlow: Flow<UserPreferences> = context?.dataStore?.data?.map { prefs ->
@@ -113,7 +117,9 @@ open class TeleVaultPreferencesDataSource internal constructor(
             telegramApiId = prefs[Keys.TELEGRAM_API_ID] ?: 0,
             telegramApiHash = prefs[Keys.TELEGRAM_API_HASH] ?: "",
             mtprotoTargetChatId = prefs[Keys.MTPROTO_TARGET_CHAT_ID] ?: 0L,
-            mtprotoTargetTitle = prefs[Keys.MTPROTO_TARGET_TITLE] ?: "Saved Messages"
+            mtprotoTargetTitle = prefs[Keys.MTPROTO_TARGET_TITLE] ?: "Saved Messages",
+            mtprotoTargetType = prefs[Keys.MTPROTO_TARGET_TYPE] ?: "SAVED_MESSAGES",
+            uploadPreviewsEnabled = prefs[Keys.UPLOAD_PREVIEWS_ENABLED] ?: true
         )
     } ?: kotlinx.coroutines.flow.flowOf(UserPreferences())
 
@@ -167,6 +173,16 @@ open class TeleVaultPreferencesDataSource internal constructor(
             it[Keys.MTPROTO_TARGET_TITLE] = title
         }
     }
+    suspend fun setMtprotoTargetType(type: String) {
+        context?.dataStore?.edit {
+            it[Keys.MTPROTO_TARGET_TYPE] = type
+        }
+    }
+    suspend fun setUploadPreviewsEnabled(enabled: Boolean) {
+        context?.dataStore?.edit {
+            it[Keys.UPLOAD_PREVIEWS_ENABLED] = enabled
+        }
+    }
 
     suspend fun restoreAllPreferences(prefs: UserPreferences) {
         context?.dataStore?.edit {
@@ -193,6 +209,8 @@ open class TeleVaultPreferencesDataSource internal constructor(
             it[Keys.TELEGRAM_API_HASH] = prefs.telegramApiHash
             it[Keys.MTPROTO_TARGET_CHAT_ID] = prefs.mtprotoTargetChatId
             it[Keys.MTPROTO_TARGET_TITLE] = prefs.mtprotoTargetTitle
+            it[Keys.MTPROTO_TARGET_TYPE] = prefs.mtprotoTargetType
+            it[Keys.UPLOAD_PREVIEWS_ENABLED] = prefs.uploadPreviewsEnabled
         }
     }
 }

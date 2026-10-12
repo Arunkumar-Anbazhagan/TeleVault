@@ -202,26 +202,33 @@ class SettingsViewModel @Inject constructor(
     }
 
     fun useSavedMessages() {
+        _isTdLibBusy.value = true
         viewModelScope.launch(Dispatchers.IO) {
             when (val res = channelResolver.getSavedMessagesChatId()) {
                 is AppResult.Success -> {
                     preferencesDataSource.setMtprotoTargetChat(res.data, "Saved Messages")
-                    _channelActionStatus.value = "Target storage set to Saved Messages"
+                    preferencesDataSource.setMtprotoTargetType("SAVED_MESSAGES")
+                    _channelActionStatus.value = "Storage destination set to Saved Messages"
                 }
                 is AppResult.Error -> {
                     _channelActionStatus.value = "Failed to resolve Saved Messages: ${res.message}"
                 }
                 else -> Unit
             }
+            _isTdLibBusy.value = false
         }
     }
 
-    fun createTeleVaultCloudChannel(title: String = "TeleVault Cloud", description: String = "Encrypted personal media vault") {
+    fun createTeleVaultCloudChannel(
+        title: String = "TeleVault Cloud (Channel)",
+        description: String = "Encrypted personal media vault broadcast channel"
+    ) {
         _isTdLibBusy.value = true
         viewModelScope.launch(Dispatchers.IO) {
             when (val res = channelResolver.getOrCreateBackupChannel(title, description)) {
                 is AppResult.Success -> {
                     preferencesDataSource.setMtprotoTargetChat(res.data, title)
+                    preferencesDataSource.setMtprotoTargetType("CHANNEL")
                     _channelActionStatus.value = "Linked to $title (ID: ${res.data})"
                 }
                 is AppResult.Error -> {
@@ -230,6 +237,33 @@ class SettingsViewModel @Inject constructor(
                 else -> Unit
             }
             _isTdLibBusy.value = false
+        }
+    }
+
+    fun createTeleVaultCloudSupergroup(
+        title: String = "TeleVault Cloud (Supergroup)",
+        description: String = "Encrypted media vault supergroup with topic sections"
+    ) {
+        _isTdLibBusy.value = true
+        viewModelScope.launch(Dispatchers.IO) {
+            when (val res = channelResolver.getOrCreateBackupSupergroup(title, description)) {
+                is AppResult.Success -> {
+                    preferencesDataSource.setMtprotoTargetChat(res.data, title)
+                    preferencesDataSource.setMtprotoTargetType("SUPERGROUP")
+                    _channelActionStatus.value = "Linked to $title (ID: ${res.data}) with topic sections enabled"
+                }
+                is AppResult.Error -> {
+                    _channelActionStatus.value = "Failed to create supergroup: ${res.message}"
+                }
+                else -> Unit
+            }
+            _isTdLibBusy.value = false
+        }
+    }
+
+    fun setUploadPreviewsEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesDataSource.setUploadPreviewsEnabled(enabled)
         }
     }
 

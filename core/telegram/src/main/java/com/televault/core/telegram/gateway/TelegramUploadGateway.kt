@@ -104,6 +104,18 @@ class TelegramUploadGateway @Inject constructor(
             tempFile.absolutePath
         }
 
+        var tempThumbFile: File? = null
+        val thumbPath = if (task.thumbnailBytes != null && task.thumbnailBytes.isNotEmpty()) {
+            tempThumbFile = withContext(Dispatchers.IO) {
+                val cacheDir = context?.cacheDir ?: File(System.getProperty("java.io.tmpdir") ?: ".")
+                val thumbDir = File(cacheDir, "thumbnails").apply { if (!exists()) mkdirs() }
+                val temp = File(thumbDir, "thumb_gw_${System.currentTimeMillis()}_${task.fileName}.jpg")
+                FileOutputStream(temp).use { it.write(task.thumbnailBytes) }
+                temp
+            }
+            tempThumbFile.absolutePath
+        } else null
+
         try {
             StructuredLogger.i("TelegramUploadGateway", "Routing upload to MTProto engine (Chat: $targetChatId, Thread: $targetThreadId)")
             when (val result = tdlibUploadEngine.uploadDocument(
@@ -113,6 +125,7 @@ class TelegramUploadGateway @Inject constructor(
                 fileName = task.fileName,
                 mimeType = task.mimeType,
                 caption = task.caption,
+                thumbnailPath = thumbPath,
                 onProgress = onProgress
             )) {
                 is AppResult.Success -> {
@@ -129,6 +142,7 @@ class TelegramUploadGateway @Inject constructor(
             }
         } finally {
             tempFile?.delete()
+            tempThumbFile?.delete()
         }
     }
 

@@ -70,29 +70,75 @@ open class TdlibChannelResolver @Inject constructor(
     }
 
     /**
-     * Finds an existing backup channel by title or creates a new private channel if missing.
+     * Finds an existing broadcast channel by title or creates a new private channel if missing.
      */
     suspend fun getOrCreateBackupChannel(
-        title: String = "TeleVault Cloud",
-        description: String = "Encrypted cloud backup created by TeleVault"
+        title: String = "TeleVault Cloud (Channel)",
+        description: String = "Encrypted personal media vault broadcast channel"
     ): AppResult<Long> {
         // First check existing channels
         when (val channelsResult = getUserChannels(100)) {
             is AppResult.Success -> {
-                val existing = channelsResult.data.firstOrNull { it.title.equals(title, ignoreCase = true) }
+                val existing = channelsResult.data.firstOrNull {
+                    it.title.equals(title, ignoreCase = true) || (it.isChannel && it.title.contains("TeleVault", ignoreCase = true))
+                }
                 if (existing != null) {
-                    StructuredLogger.i("TdlibChannelResolver", "Found existing backup channel: ${existing.chatId} (${existing.title})")
+                    StructuredLogger.i("TdlibChannelResolver", "Found existing broadcast channel: ${existing.chatId} (${existing.title})")
                     return AppResult.Success(existing.chatId)
                 }
             }
             else -> Unit
         }
 
-        StructuredLogger.i("TdlibChannelResolver", "Creating new supergroup for backup: $title")
+        StructuredLogger.i("TdlibChannelResolver", "Creating new broadcast channel: $title")
         val createResult = clientManager.executeSuspend(
             TdApi.CreateNewSupergroupChat(
                 title,
-                true, // isForum = true for topics support
+                false, // isForum = false for broadcast channel
+                true,  // isChannel = true (broadcast channel)
+                description,
+                null,
+                0,
+                false
+            )
+        )
+
+        return when (createResult) {
+            is AppResult.Success -> {
+                StructuredLogger.i("TdlibChannelResolver", "Created broadcast channel successfully: ${createResult.data.id}")
+                AppResult.Success(createResult.data.id)
+            }
+            is AppResult.Error -> AppResult.Error(createResult.exception, "Failed to create broadcast channel: ${createResult.message}")
+            else -> AppResult.Error(IllegalStateException("Unknown response when creating broadcast channel"))
+        }
+    }
+
+    /**
+     * Finds an existing topic-enabled supergroup by title or creates a new forum supergroup if missing.
+     */
+    suspend fun getOrCreateBackupSupergroup(
+        title: String = "TeleVault Cloud (Supergroup)",
+        description: String = "Encrypted media vault supergroup with topic sections"
+    ): AppResult<Long> {
+        // First check existing supergroups
+        when (val channelsResult = getUserChannels(100)) {
+            is AppResult.Success -> {
+                val existing = channelsResult.data.firstOrNull {
+                    it.title.equals(title, ignoreCase = true) || (!it.isChannel && it.title.contains("TeleVault", ignoreCase = true))
+                }
+                if (existing != null) {
+                    StructuredLogger.i("TdlibChannelResolver", "Found existing forum supergroup: ${existing.chatId} (${existing.title})")
+                    return AppResult.Success(existing.chatId)
+                }
+            }
+            else -> Unit
+        }
+
+        StructuredLogger.i("TdlibChannelResolver", "Creating new forum supergroup: $title")
+        val createResult = clientManager.executeSuspend(
+            TdApi.CreateNewSupergroupChat(
+                title,
+                true,  // isForum = true for topic sections
                 false, // isChannel = false (supergroup forum)
                 description,
                 null,
@@ -103,11 +149,11 @@ open class TdlibChannelResolver @Inject constructor(
 
         return when (createResult) {
             is AppResult.Success -> {
-                StructuredLogger.i("TdlibChannelResolver", "Created backup channel successfully: ${createResult.data.id}")
+                StructuredLogger.i("TdlibChannelResolver", "Created forum supergroup successfully: ${createResult.data.id}")
                 AppResult.Success(createResult.data.id)
             }
-            is AppResult.Error -> AppResult.Error(createResult.exception, "Failed to create backup channel: ${createResult.message}")
-            else -> AppResult.Error(IllegalStateException("Unknown response when creating backup channel"))
+            is AppResult.Error -> AppResult.Error(createResult.exception, "Failed to create forum supergroup: ${createResult.message}")
+            else -> AppResult.Error(IllegalStateException("Unknown response when creating forum supergroup"))
         }
     }
 

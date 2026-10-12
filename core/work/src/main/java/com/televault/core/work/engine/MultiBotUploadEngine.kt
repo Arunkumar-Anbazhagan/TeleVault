@@ -297,11 +297,18 @@ class MultiBotUploadEngine @Inject constructor(
         }
 
         // 7. Generate Previews/Thumbnails for Images & Videos
-        val isUnencryptedImage = !shouldEncrypt && mediaFile.mimeType.startsWith("image/")
-        val previewBytes = if (isUnencryptedImage) {
+        val isImage = mediaFile.mimeType.startsWith("image/")
+        val isVideo = mediaFile.mimeType.startsWith("video/")
+        val rawStreamProvider: () -> java.io.InputStream = {
+            context.contentResolver.openInputStream(Uri.parse(mediaFile.uri)) ?: throw IllegalStateException("Cannot open URI")
+        }
+
+        val previewsEnabled = prefs.uploadPreviewsEnabled
+
+        val previewBytes = if (previewsEnabled && !shouldEncrypt && isImage) {
             try {
                 PreviewGenerator.generatePreview(
-                    inputStreamProvider = streamProvider,
+                    inputStreamProvider = rawStreamProvider,
                     maxDimension = 1280,
                     quality = 85
                 )
@@ -311,13 +318,27 @@ class MultiBotUploadEngine @Inject constructor(
             }
         } else null
 
-        val thumbBytes = if (!shouldEncrypt && (mediaFile.mimeType.startsWith("image/") || mediaFile.mimeType.startsWith("video/"))) {
+        val thumbBytes = if (previewsEnabled && (isImage || isVideo)) {
             try {
-                PreviewGenerator.generatePreview(streamProvider, maxDimension = 320, quality = 70)
-            } catch (_: Exception) { null }
+                PreviewGenerator.generatePreview(
+                    inputStreamProvider = rawStreamProvider,
+                    maxDimension = 320,
+                    quality = 70
+                )
+            } catch (e: Exception) {
+                StructuredLogger.w("MultiBotUploadEngine", "Thumbnail extraction failed for ${mediaFile.fileName}: ${e.message}")
+                null
+            }
         } else null
 
         // 8. Dispatch Upload via TelegramUploadGateway
+        // When MTProto destination is CHANNEL or SAVED_MESSAGES, destinationTopic shouldn't be forced into topic threads
+        val targetTopic = if (isUserAccount && (prefs.mtprotoTargetType == "SAVED_MESSAGES" || prefs.mtprotoTargetType == "CHANNEL")) {
+            null
+        } else {
+            item.destinationTopic
+        }
+
         val uploadItem = com.televault.core.telegram.gateway.UploadItem(
             id = item.id.toString(),
             fileName = uploadName,
@@ -332,8 +353,8 @@ class MultiBotUploadEngine @Inject constructor(
                 supergroupId.toLongOrNull()
             },
             destinationThreadId = threadId,
-            destinationTopic = item.destinationTopic,
-            isUnencryptedImage = isUnencryptedImage,
+            destinationTopic = targetTopic,
+            isUnencryptedImage = !shouldEncrypt && isImage,
             previewBytes = previewBytes,
             thumbnailBytes = thumbBytes
         )

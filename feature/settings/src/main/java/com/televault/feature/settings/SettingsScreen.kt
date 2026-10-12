@@ -24,7 +24,7 @@ import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Dns
-import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Palette
@@ -279,30 +279,179 @@ fun SettingsScreen(
 
                                 Spacer(modifier = Modifier.height(12.dp))
 
-                                // Target Chat Selector
-                                Text("MTProto Storage Destination:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-                                Spacer(modifier = Modifier.height(4.dp))
+                                Spacer(modifier = Modifier.height(14.dp))
+
+                                // Dedicated MTProto Storage Destination Section
                                 Text(
-                                    text = "Current: ${prefs.mtprotoTargetTitle} (${if (prefs.mtprotoTargetChatId == 0L) "Saved Messages" else "ID: ${prefs.mtprotoTargetChatId}"})",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.primary
+                                    "MTProto Storage Destination",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
                                 )
+                                Text(
+                                    "Select where your media is backed up in your Telegram account:",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+
+                                Spacer(modifier = Modifier.height(10.dp))
+
+                                // Option 1: Saved Messages
+                                Card(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = CardDefaults.cardColors(
+                                        containerColor = if (prefs.mtprotoTargetType == "SAVED_MESSAGES")
+                                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
+                                        else
+                                            MaterialTheme.colorScheme.surface
+                                    )
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Text(
+                                                    "Saved Messages",
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                                if (prefs.mtprotoTargetType == "SAVED_MESSAGES") {
+                                                    Spacer(modifier = Modifier.width(6.dp))
+                                                    Text(
+                                                        "ACTIVE",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.primary,
+                                                        fontWeight = FontWeight.ExtraBold
+                                                    )
+                                                }
+                                            }
+                                            Text(
+                                                "Completely private chat with yourself. Zero setup needed.",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        if (prefs.mtprotoTargetType != "SAVED_MESSAGES") {
+                                            OutlinedButton(
+                                                onClick = viewModel::useSavedMessages,
+                                                enabled = !uiState.isTdLibBusy
+                                            ) {
+                                                Text("Use")
+                                            }
+                                        }
+                                    }
+                                }
 
                                 Spacer(modifier = Modifier.height(8.dp))
 
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    OutlinedButton(
-                                        onClick = viewModel::useSavedMessages,
-                                        modifier = Modifier.weight(1f)
+                                // Option 2: TeleVault Cloud (Broadcast Channel)
+                                Card(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = CardDefaults.cardColors(
+                                        containerColor = if (prefs.mtprotoTargetType == "CHANNEL")
+                                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
+                                        else
+                                            MaterialTheme.colorScheme.surface
+                                    )
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Text("Saved Messages")
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Text(
+                                                    "TeleVault Cloud (Channel)",
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                                if (prefs.mtprotoTargetType == "CHANNEL") {
+                                                    Spacer(modifier = Modifier.width(6.dp))
+                                                    Text(
+                                                        "ACTIVE",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.primary,
+                                                        fontWeight = FontWeight.ExtraBold
+                                                    )
+                                                }
+                                            }
+                                            Text(
+                                                "Private broadcast feed dedicated exclusively to your vault uploads.",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        if (prefs.mtprotoTargetType != "CHANNEL") {
+                                            OutlinedButton(
+                                                onClick = { viewModel.createTeleVaultCloudChannel() },
+                                                enabled = !uiState.isTdLibBusy
+                                            ) {
+                                                Text("Connect")
+                                            }
+                                        }
                                     }
-                                    Button(
-                                        onClick = { viewModel.createTeleVaultCloudChannel() },
-                                        modifier = Modifier.weight(1f),
-                                        enabled = !uiState.isTdLibBusy
+                                }
+
+                                Spacer(modifier = Modifier.height(8.dp))
+
+                                // Option 3: TeleVault Cloud (Supergroup Topics)
+                                Card(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = CardDefaults.cardColors(
+                                        containerColor = if (prefs.mtprotoTargetType == "SUPERGROUP")
+                                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
+                                        else
+                                            MaterialTheme.colorScheme.surface
+                                    )
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Text("TeleVault Cloud")
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Text(
+                                                    "TeleVault Cloud (Supergroup)",
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                                if (prefs.mtprotoTargetType == "SUPERGROUP") {
+                                                    Spacer(modifier = Modifier.width(6.dp))
+                                                    Text(
+                                                        "ACTIVE",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.primary,
+                                                        fontWeight = FontWeight.ExtraBold
+                                                    )
+                                                }
+                                            }
+                                            Text(
+                                                "Forum supergroup with categorized topic sections (Camera, WhatsApp, Backups, etc.).",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        if (prefs.mtprotoTargetType != "SUPERGROUP") {
+                                            OutlinedButton(
+                                                onClick = { viewModel.createTeleVaultCloudSupergroup() },
+                                                enabled = !uiState.isTdLibBusy
+                                            ) {
+                                                Text("Connect")
+                                            }
+                                        }
                                     }
                                 }
 
@@ -497,6 +646,25 @@ fun SettingsScreen(
                         Text("Hide hardware device ID", style = MaterialTheme.typography.bodyMedium)
                         Switch(checked = prefs.hideDeviceId, onCheckedChange = viewModel::setHideDeviceId)
                     }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(20.dp))
+
+            // Media & Thumbnail Previews
+            SectionHeader("Media Previews & Thumbnails", Icons.Default.Image)
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    SettingToggle(
+                        title = "Generate & Attach Previews",
+                        subtitle = "Attach rich 320x320 thumbnail previews for images and videos in Telegram (Bot and MTProto)",
+                        checked = prefs.uploadPreviewsEnabled,
+                        onCheckedChange = viewModel::setUploadPreviewsEnabled
+                    )
                 }
             }
 
