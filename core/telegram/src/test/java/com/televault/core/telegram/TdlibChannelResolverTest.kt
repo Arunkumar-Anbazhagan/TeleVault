@@ -113,10 +113,12 @@ class TdlibChannelResolverTest {
         val result = resolver.getUserChannels()
         assertTrue(result is AppResult.Success)
         val channels = (result as AppResult.Success).data
-        assertEquals(1, channels.size)
+        assertEquals(2, channels.size)
         assertEquals("TeleVault Cloud", channels[0].title)
         assertEquals(101L, channels[0].chatId)
         assertTrue(channels[0].isForum)
+        assertEquals("Some Regular Group", channels[1].title)
+        assertEquals(102L, channels[1].chatId)
     }
 
     @Test

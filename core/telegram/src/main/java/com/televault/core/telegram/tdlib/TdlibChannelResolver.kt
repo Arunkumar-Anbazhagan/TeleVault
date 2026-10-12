@@ -60,6 +60,17 @@ open class TdlibChannelResolver @Inject constructor(
                                 unreadCount = chat.unreadCount
                             )
                         )
+                    } else if (chat.type is TdApi.ChatTypeBasicGroup) {
+                        // Standard Telegram group chat
+                        channelList.add(
+                            TelegramDriveChannel(
+                                chatId = chat.id,
+                                title = chat.title,
+                                isChannel = false,
+                                isForum = false,
+                                unreadCount = chat.unreadCount
+                            )
+                        )
                     }
                 }
                 else -> Unit
@@ -119,7 +130,8 @@ open class TdlibChannelResolver @Inject constructor(
      */
     suspend fun getOrCreateBackupSupergroup(
         title: String = "TeleVault Cloud (Supergroup)",
-        description: String = "Encrypted media vault supergroup with topic sections"
+        description: String = "Encrypted media vault supergroup with topic sections",
+        isForum: Boolean = true
     ): AppResult<Long> {
         // First check existing supergroups (strictly !it.isChannel)
         when (val channelsResult = getUserChannels(100)) {
@@ -135,12 +147,12 @@ open class TdlibChannelResolver @Inject constructor(
             else -> Unit
         }
 
-        StructuredLogger.i("TdlibChannelResolver", "Creating new forum supergroup: $title")
+        StructuredLogger.i("TdlibChannelResolver", "Creating new supergroup (isForum=$isForum, isChannel=false): $title")
         val createResult = clientManager.executeSuspend(
             TdApi.CreateNewSupergroupChat(
                 title,
-                true,  // isForum = true for topic sections
-                false, // isChannel = false (supergroup group)
+                isForum, // isForum
+                false,   // isChannel = false (supergroup group)
                 description,
                 null,
                 0,
@@ -151,21 +163,34 @@ open class TdlibChannelResolver @Inject constructor(
         return when (createResult) {
             is AppResult.Success -> {
                 val newChatId = createResult.data.id
-                StructuredLogger.i("TdlibChannelResolver", "Created forum supergroup successfully: $newChatId")
-                
-                // Pre-create initial topics so Telegram immediately shows topics layout in the group
+                StructuredLogger.i("TdlibChannelResolver", "Created supergroup successfully: $newChatId (isChannel=${(createResult.data.type as? TdApi.ChatTypeSupergroup)?.isChannel})")
+
+                // Send an introductory welcome message to ensure Telegram activates it as a functional group
                 try {
-                    getOrCreateTopic(newChatId, "Camera")
-                    getOrCreateTopic(newChatId, "WhatsApp")
-                    getOrCreateTopic(newChatId, "Backups")
+                    val initText = TdApi.FormattedText("🔒 TeleVault Cloud Group Initialized\nEnd-to-end encrypted storage ready.", null)
+                    val content = TdApi.InputMessageText(initText, null, false)
+                    clientManager.executeSuspend(
+                        TdApi.SendMessage(newChatId, null, null, null, null, content)
+                    )
                 } catch (e: Exception) {
-                    StructuredLogger.w("TdlibChannelResolver", "Error initializing default topics: ${e.message}")
+                    StructuredLogger.w("TdlibChannelResolver", "Initial group greeting skipped: ${e.message}")
+                }
+                
+                // Pre-create initial topics if forum mode is enabled
+                if (isForum) {
+                    try {
+                        getOrCreateTopic(newChatId, "Camera")
+                        getOrCreateTopic(newChatId, "WhatsApp")
+                        getOrCreateTopic(newChatId, "Backups")
+                    } catch (e: Exception) {
+                        StructuredLogger.w("TdlibChannelResolver", "Error initializing default topics: ${e.message}")
+                    }
                 }
 
                 AppResult.Success(newChatId)
             }
-            is AppResult.Error -> AppResult.Error(createResult.exception, "Failed to create forum supergroup: ${createResult.message}")
-            else -> AppResult.Error(IllegalStateException("Unknown response when creating forum supergroup"))
+            is AppResult.Error -> AppResult.Error(createResult.exception, "Failed to create supergroup: ${createResult.message}")
+            else -> AppResult.Error(IllegalStateException("Unknown response when creating supergroup"))
         }
     }
 
