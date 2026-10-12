@@ -365,8 +365,8 @@ class TelegramApiClient @Inject constructor(
         } catch (e: Exception) {
             StructuredLogger.e("TelegramApiClient", "Network failure calling Telegram", e)
             val msg = when {
-                e is java.net.UnknownHostException -> "No internet connection or cannot resolve api.telegram.org"
-                e is java.net.SocketTimeoutException -> "Connection timed out connecting to Telegram"
+                e is java.net.UnknownHostException -> "DNS resolve error: Unable to resolve api.telegram.org. Please verify your connection, enable Proxy in Settings, or switch to MTProto User Account mode."
+                e is java.net.SocketTimeoutException -> "Connection timed out connecting to Telegram. Check network speed or switch to MTProto mode for resilient background transfers."
                 e.localizedMessage.isNullOrBlank() -> "Network error: ${e.javaClass.simpleName}"
                 else -> e.localizedMessage ?: "Network error"
             }

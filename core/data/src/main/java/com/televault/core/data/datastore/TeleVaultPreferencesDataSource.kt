@@ -5,6 +5,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -31,7 +32,18 @@ data class UserPreferences(
     val globalEncryptionEnabled: Boolean = false,
     val backupTopicId: Long = 0L,
     val themeMode: String = "SYSTEM",
-    val onboardingCompleted: Boolean = false
+    val onboardingCompleted: Boolean = false,
+    // Proxy Settings
+    val proxyEnabled: Boolean = false,
+    val proxyHost: String = "",
+    val proxyPort: Int = 1080,
+    val proxyType: String = "SOCKS", // "SOCKS" or "HTTP"
+    // Dual-Engine Settings
+    val activeConnectionMode: String = "BOT_POOL", // "BOT_POOL" or "USER_ACCOUNT"
+    val telegramApiId: Int = 0,
+    val telegramApiHash: String = "",
+    val mtprotoTargetChatId: Long = 0L,
+    val mtprotoTargetTitle: String = "Saved Messages"
 )
 
 @Singleton
@@ -53,6 +65,17 @@ class TeleVaultPreferencesDataSource @Inject constructor(
         val BACKUP_TOPIC_ID = longPreferencesKey("backup_topic_id")
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
+        // Proxy
+        val PROXY_ENABLED = booleanPreferencesKey("proxy_enabled")
+        val PROXY_HOST = stringPreferencesKey("proxy_host")
+        val PROXY_PORT = intPreferencesKey("proxy_port")
+        val PROXY_TYPE = stringPreferencesKey("proxy_type")
+        // Dual engine
+        val ACTIVE_CONNECTION_MODE = stringPreferencesKey("active_connection_mode")
+        val TELEGRAM_API_ID = intPreferencesKey("telegram_api_id")
+        val TELEGRAM_API_HASH = stringPreferencesKey("telegram_api_hash")
+        val MTPROTO_TARGET_CHAT_ID = longPreferencesKey("mtproto_target_chat_id")
+        val MTPROTO_TARGET_TITLE = stringPreferencesKey("mtproto_target_title")
     }
 
     val preferencesFlow: Flow<UserPreferences> = context.dataStore.data.map { prefs ->
@@ -70,7 +93,16 @@ class TeleVaultPreferencesDataSource @Inject constructor(
             globalEncryptionEnabled = prefs[Keys.GLOBAL_ENCRYPTION_ENABLED] ?: false,
             backupTopicId = prefs[Keys.BACKUP_TOPIC_ID] ?: 0L,
             themeMode = prefs[Keys.THEME_MODE] ?: "SYSTEM",
-            onboardingCompleted = prefs[Keys.ONBOARDING_COMPLETED] ?: false
+            onboardingCompleted = prefs[Keys.ONBOARDING_COMPLETED] ?: false,
+            proxyEnabled = prefs[Keys.PROXY_ENABLED] ?: false,
+            proxyHost = prefs[Keys.PROXY_HOST] ?: "",
+            proxyPort = prefs[Keys.PROXY_PORT] ?: 1080,
+            proxyType = prefs[Keys.PROXY_TYPE] ?: "SOCKS",
+            activeConnectionMode = prefs[Keys.ACTIVE_CONNECTION_MODE] ?: "BOT_POOL",
+            telegramApiId = prefs[Keys.TELEGRAM_API_ID] ?: 0,
+            telegramApiHash = prefs[Keys.TELEGRAM_API_HASH] ?: "",
+            mtprotoTargetChatId = prefs[Keys.MTPROTO_TARGET_CHAT_ID] ?: 0L,
+            mtprotoTargetTitle = prefs[Keys.MTPROTO_TARGET_TITLE] ?: "Saved Messages"
         )
     }
 
@@ -88,4 +120,23 @@ class TeleVaultPreferencesDataSource @Inject constructor(
     suspend fun setBackupTopicId(topicId: Long) = context.dataStore.edit { it[Keys.BACKUP_TOPIC_ID] = topicId }
     suspend fun setThemeMode(mode: String) = context.dataStore.edit { it[Keys.THEME_MODE] = mode }
     suspend fun setOnboardingCompleted(completed: Boolean) = context.dataStore.edit { it[Keys.ONBOARDING_COMPLETED] = completed }
+
+    // Proxy setters
+    suspend fun setProxySettings(enabled: Boolean, host: String, port: Int, type: String) = context.dataStore.edit {
+        it[Keys.PROXY_ENABLED] = enabled
+        it[Keys.PROXY_HOST] = host
+        it[Keys.PROXY_PORT] = port
+        it[Keys.PROXY_TYPE] = type
+    }
+
+    // Dual-Engine & MTProto setters
+    suspend fun setActiveConnectionMode(mode: String) = context.dataStore.edit { it[Keys.ACTIVE_CONNECTION_MODE] = mode }
+    suspend fun setTelegramApiCredentials(apiId: Int, apiHash: String) = context.dataStore.edit {
+        it[Keys.TELEGRAM_API_ID] = apiId
+        it[Keys.TELEGRAM_API_HASH] = apiHash
+    }
+    suspend fun setMtprotoTargetChat(chatId: Long, title: String) = context.dataStore.edit {
+        it[Keys.MTPROTO_TARGET_CHAT_ID] = chatId
+        it[Keys.MTPROTO_TARGET_TITLE] = title
+    }
 }
