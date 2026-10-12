@@ -1,7 +1,10 @@
 package com.televault.core.telegram.tdlib
 
+import android.content.Context
 import com.televault.core.common.model.AppResult
 import com.televault.core.common.util.StructuredLogger
+import com.televault.core.media.preview.ThumbnailGenerator
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
@@ -13,7 +16,9 @@ import javax.inject.Singleton
 
 @Singleton
 open class TdlibUploadEngine @Inject constructor(
-    private val clientManager: TdLibClientManager
+    private val clientManager: TdLibClientManager,
+    @ApplicationContext private val context: Context? = null,
+    private val thumbnailGenerator: ThumbnailGenerator = ThumbnailGenerator()
 ) {
 
     /**
@@ -45,10 +50,39 @@ open class TdlibUploadEngine @Inject constructor(
         // Format rich caption entities via TDLib HTML parser
         val formattedCaption = parseCaption(caption)
 
+        // Generate thumbnail for media files (images and videos)
+        val cacheDir = context?.cacheDir ?: File(System.getProperty("java.io.tmpdir") ?: ".")
+        val thumbResult = try {
+            thumbnailGenerator.generateThumbnail(file, mimeType, cacheDir)
+        } catch (e: Exception) {
+            StructuredLogger.w("TdlibUploadEngine", "Thumbnail generation failed: ${e.message}")
+            null
+        }
+
+        val inputThumbnail = thumbResult?.let { thumb ->
+            TdApi.InputThumbnail(
+                TdApi.InputFileLocal(thumb.file.absolutePath),
+                thumb.width,
+                thumb.height
+            )
+        }
+
+        if (inputThumbnail != null) {
+            StructuredLogger.i(
+                "TdlibUploadEngine",
+                "Attached thumbnail (${thumbResult.width}x${thumbResult.height}) for $fileName"
+            )
+        } else {
+            StructuredLogger.d(
+                "TdlibUploadEngine",
+                "No thumbnail attached for $fileName (mimeType=$mimeType)"
+            )
+        }
+
         val inputFile = TdApi.InputFileLocal(filePath)
         val content = TdApi.InputMessageDocument(
             inputFile,
-            null, // thumbnail
+            inputThumbnail,
             false, // disableContentTypeDetection
             formattedCaption
         )
@@ -161,6 +195,17 @@ open class TdlibUploadEngine @Inject constructor(
             uploadDeferred.await()
         } finally {
             collectorJob.cancel()
+            try {
+                if (thumbResult?.file?.exists() == true) {
+                    val deleted = thumbResult.file.delete()
+                    StructuredLogger.d(
+                        "TdlibUploadEngine",
+                        "Cleaned up temporary thumbnail: ${thumbResult.file.name} (deleted=$deleted)"
+                    )
+                }
+            } catch (e: Exception) {
+                StructuredLogger.w("TdlibUploadEngine", "Failed to clean up temporary thumbnail: ${e.message}")
+            }
         }
     }
 
