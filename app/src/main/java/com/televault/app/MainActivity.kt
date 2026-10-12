@@ -37,12 +37,14 @@ import com.televault.app.navigation.DashboardDestination
 import com.televault.app.navigation.FoldersDestination
 import com.televault.app.navigation.LibraryDestination
 import com.televault.app.navigation.OnboardingDestination
+import com.televault.app.navigation.ImportWizardDestination
 import com.televault.app.navigation.QueueDestination
 import com.televault.app.navigation.SettingsDestination
 import com.televault.app.navigation.TopLevelDestination
 import com.televault.app.ui.theme.TeleVaultTheme
 import com.televault.core.data.datastore.TeleVaultPreferencesDataSource
 import com.televault.feature.backups.BackupsScreen
+import com.televault.feature.backups.wizard.ImportWizardScreen
 import com.televault.feature.bots.BotsScreen
 import com.televault.feature.dashboard.DashboardScreen
 import com.televault.feature.folders.FoldersScreen
@@ -194,11 +196,21 @@ fun TeleVaultApp(preferencesDataSource: TeleVaultPreferencesDataSource) {
             }
 
             composable<BackupsDestination> {
-                BackupsScreen()
+                BackupsScreen(
+                    onNavigateToImportWizard = { navController.navigate(ImportWizardDestination) }
+                )
             }
 
             composable<SettingsDestination> {
-                SettingsScreen()
+                SettingsScreen(
+                    onNavigateToImportWizard = { navController.navigate(ImportWizardDestination) }
+                )
+            }
+
+            composable<ImportWizardDestination> {
+                ImportWizardScreen(
+                    onNavigateBack = { navController.popBackStack() }
+                )
             }
         }
     }

@@ -74,6 +74,7 @@ import com.televault.core.telegram.tdlib.TdLibAuthState
 
 @Composable
 fun SettingsScreen(
+    onNavigateToImportWizard: () -> Unit = {},
     viewModel: SettingsViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsState()
@@ -658,7 +659,32 @@ fun SettingsScreen(
 
             Spacer(modifier = Modifier.height(20.dp))
 
-            // 5. Diagnostics & Structured Logs
+            // 5. Disaster Recovery & Multi-Device
+            SectionHeader("Disaster Recovery & Multi-Device", Icons.Default.Sync)
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .clickable { onNavigateToImportWizard() },
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+            ) {
+                Row(
+                    modifier = Modifier.padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Default.Sync, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(28.dp))
+                    Spacer(modifier = Modifier.width(16.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Multi-Device Import & Restore Wizard", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        Text("Search cloud backups, restore database, and browse original folder directories", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(20.dp))
+
+            // 6. Diagnostics & Structured Logs
             SectionHeader("Diagnostics & Exportable Logs", Icons.Default.Terminal)
             Card(
                 modifier = Modifier.fillMaxWidth(),

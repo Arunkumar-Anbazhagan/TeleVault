@@ -35,6 +35,9 @@ object BackupsDestination
 @Serializable
 object SettingsDestination
 
+@Serializable
+object ImportWizardDestination
+
 enum class TopLevelDestination(
     val title: String,
     val icon: ImageVector,

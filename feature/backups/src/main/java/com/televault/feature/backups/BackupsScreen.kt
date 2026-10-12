@@ -50,6 +50,7 @@ import java.util.Locale
 
 @Composable
 fun BackupsScreen(
+    onNavigateToImportWizard: () -> Unit = {},
     viewModel: BackupsViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsState()
@@ -74,13 +75,21 @@ fun BackupsScreen(
             ) {
                 Column {
                     Text("Backups & Disaster Recovery", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
-                    Text("SQLite VACUUM & Telegram Topic Sync", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("SQLite VACUUM & Telegram Cloud Sync", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
 
-                Button(onClick = viewModel::triggerInstantBackup) {
-                    Icon(Icons.Default.Backup, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Backup Now")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    androidx.compose.material3.FilledTonalButton(onClick = onNavigateToImportWizard) {
+                        Icon(Icons.Default.Restore, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Import Wizard")
+                    }
+
+                    Button(onClick = viewModel::triggerInstantBackup) {
+                        Icon(Icons.Default.Backup, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Backup Now")
+                    }
                 }
             }
 
