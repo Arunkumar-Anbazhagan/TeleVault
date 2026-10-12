@@ -13,6 +13,9 @@ android {
     defaultConfig {
         minSdk = 26
         consumerProguardFiles("consumer-rules.pro")
+        ndk {
+            abiFilters.addAll(listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64"))
+        }
     }
 
     compileOptions {
@@ -28,6 +31,9 @@ android {
 dependencies {
     implementation(project(":core:common"))
     implementation(project(":core:data"))
+
+    // TDLib (Telegram Database Library for Android via JitPack)
+    implementation("com.github.tdlibx:td:1.8.56")
 
     // OkHttp & Logging
     val okhttpVersion = "4.12.0"
