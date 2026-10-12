@@ -28,7 +28,11 @@ open class TdLibClientManager @Inject constructor(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var client: Client? = null
     private val _updates = MutableSharedFlow<TdApi.Object>(extraBufferCapacity = 64)
-    val updates: SharedFlow<TdApi.Object> = _updates.asSharedFlow()
+    open val updates: SharedFlow<TdApi.Object> = _updates.asSharedFlow()
+
+    fun emitUpdate(update: TdApi.Object) {
+        _updates.tryEmit(update)
+    }
 
     private var currentApiId: Int = 0
     private var currentApiHash: String = ""
