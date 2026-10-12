@@ -13,7 +13,7 @@ TeleVault delivers high-performance Android backup to Telegram. Milestone 1 deli
 - [x] **Phase 5: Core Work & Background Services** - UploadWorker, foreground service, notification channel
 - [x] **Phase 6: UI & Jetpack Compose Screens** - 9 M3 screens, navigation, ViewModels
 - [x] **Phase 7: Verification & Build** - Sample rules, documentation, release build
-- [ ] **Phase 8: Dual-Mode Telegram Engine & DNS Resilience** - Fix bot DNS resolve errors with DoH fallback, integrate TDLib MTProto (`api_id`/`api_hash`) for no-limit user account uploads, and add mode switcher UI
+- [x] **Phase 8: Dual-Mode Telegram Engine & DNS Resilience** - Fix bot DNS resolve errors with DoH fallback, integrate TDLib MTProto (`api_id`/`api_hash`) for no-limit user account uploads, and add mode switcher UI
 
 ## Phase Details
 
@@ -100,10 +100,10 @@ Plans:
 **Plans**: 4 plans
 
 Plans:
-- [ ] 08-01: Bot API DNS Resilience, DoH Fallback, and Proxy Support
-- [ ] 08-02: TDLib MTProto Native Integration and User Account Auth Flow
-- [ ] 08-03: MTProto Direct Streaming Uploader & Channel Resolver
-- [ ] 08-04: Dual-Engine Gateway, Mode Switcher UI (Onboarding/Settings), and Worker Integration
+- [x] 08-01: Bot API DNS Resilience, DoH Fallback, and Proxy Support
+- [x] 08-02: TDLib MTProto Native Integration and User Account Auth Flow
+- [x] 08-03: MTProto Direct Streaming Uploader & Channel Resolver
+- [x] 08-04: Dual-Engine Gateway, Mode Switcher UI (Onboarding/Settings), and Worker Integration
 
 ## Progress
 
@@ -116,4 +116,4 @@ Plans:
 | 5. Core Work | 1/1 | Complete | 2026-10-12 |
 | 6. UI & Compose | 1/1 | Complete | 2026-10-12 |
 | 7. Verification & Build | 1/1 | Complete | 2026-10-12 |
-| 8. Dual-Mode Telegram Engine & DNS Resilience | 0/4 | In progress | - |
+| 8. Dual-Mode Telegram Engine & DNS Resilience | 4/4 | Complete | 2026-10-12 |
