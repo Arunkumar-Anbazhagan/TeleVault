@@ -23,3 +23,18 @@
    - `SYSTEM_ALERT_WINDOW` or window overlays: Ruled out; none requested or created.
    - Rogue `BackHandler` / `OnBackPressedCallback`: Ruled out; no custom back callbacks swallowing edge swipes.
    - `foregroundServiceType`: Verified correct as `dataSync` matching `FOREGROUND_SERVICE_DATA_SYNC` manifest permission.
+
+## Task 2: Encrypted GitHub Gist Credential Backup & Restore
+
+### Feasibility & Compliance Architecture (`docs/GIST_BACKUP_FEASIBILITY.md`)
+- **Telegram API Terms & Bot API FAQ**: Analyzed risks per `core.telegram.org/api/terms` and `core.telegram.org/bots/faq`. Emphasized that user session strings provide full, unrestricted access to the user's Telegram account and must never be stored in plain text or shared. Clarified that using personal API ID/Hash for backing up personal data complies with personal use terms, while bulk storage uploads risk flood waits (`FLOOD_WAIT_X`) and strict rate limits.
+- **GitHub Secret Gist Security Model**: Secret gists are unlisted and accessible to anyone with the generated URL; they are **not private**. Client-side encryption is strictly mandatory prior to upload. Users must use a PAT restricted exclusively to the `gist` scope.
+
+### Cryptographic Engine & Security Implementation
+- **AES-256-GCM + PBKDF2-HMAC-SHA256**: Implemented in `GistEncryptionEngine.kt`. Derives a 256-bit key using 600,000 iterations, 16-byte cryptographically secure random salt, and a 12-byte random IV/nonce per backup payload. Outputs versioned JSON structure with authentication tag verification.
+- **Android Keystore-backed Local Storage**: Created `SecureCredentialStorage.kt` using `EncryptedSharedPreferences` (AES256_SIV for keys, AES256_GCM for values) to safely store GitHub PAT and active backup Gist ID locally without plain-text leakage.
+- **Backup Payload Contract**: `TeleVaultCredentialBackupPayload.kt` packages API ID, API Hash, Bot tokens, MTProto session strings, destination IDs, and application settings.
+- **GitHub Gist REST API Client**: `GitHubGistApiClient.kt` provides PAT token validation (`GET /user`), secret gist creation, retrieval, updates, and deletion using `kotlinx.serialization.json`.
+- **Orchestration & Verification**: `GistBackupManager.kt` coordinates end-to-end backup creation, passphrase-based restoration, tamper detection (AEAD authentication tag failure), and automatic TDLib session reconnection upon restore.
+- **UI & UX**: Added a GitHub Gist Cloud Backup card in `BackupsScreen.kt` with PAT entry, passphrase dialog, security risk warning disclosures, restore flows, and deletion confirmation.
+- **Unit Tests**: Added 6 tests in `GistEncryptionEngineTest.kt` (roundtrip, wrong password rejection, ciphertext tampering, salt corruption) and unit tests in `GitHubGistApiClientTest.kt`.

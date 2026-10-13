@@ -37,10 +37,17 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.material.icons.filled.CloudSync
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.televault.core.common.util.CaptionBuilder
@@ -57,6 +64,14 @@ fun BackupsScreen(
     var exportedJson by remember { mutableStateOf<String?>(null) }
     var showPasswordDialog by remember { mutableStateOf(false) }
     var vaultPassword by remember { mutableStateOf("") }
+
+    var showPatDialog by remember { mutableStateOf(false) }
+    var enteredPat by remember { mutableStateOf("") }
+    var showGistWarningDialog by remember { mutableStateOf(false) }
+    var pendingGistAction by remember { mutableStateOf<String?>(null) } // "BACKUP" or "RESTORE"
+    var showGistPassphraseDialog by remember { mutableStateOf(false) }
+    var gistPassphrase by remember { mutableStateOf("") }
+    var showDeleteGistConfirmDialog by remember { mutableStateOf(false) }
 
     val exportLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         contract = androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/octet-stream")
@@ -149,6 +164,107 @@ fun BackupsScreen(
                         OutlinedButton(onClick = { exportedJson = viewModel.exportSettings(true) }) {
                             Text("Export Settings (JSON)")
                         }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            // GitHub Gist Encrypted Backup Card
+            ElevatedCard(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.CloudSync, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("GitHub Gist Encrypted Backup", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        }
+                        if (uiState.isGistBusy) {
+                            androidx.compose.material3.CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    if (!uiState.isGitHubLoggedIn) {
+                        Text(
+                            text = "Sync Telegram API credentials, bot tokens, and active destinations across devices using an AES-256-GCM encrypted Secret Gist. Decryption key is never stored on GitHub.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Button(onClick = { showPatDialog = true }) {
+                            Icon(Icons.Default.Key, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Login with GitHub PAT")
+                        }
+                    } else {
+                        Text(
+                            text = "Connected as: @${uiState.gitHubUsername ?: "GitHub User"}\n" +
+                                    "Backup Gist: ${uiState.gistId ?: "No backup uploaded yet"}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Button(
+                                onClick = {
+                                    pendingGistAction = "BACKUP"
+                                    showGistWarningDialog = true
+                                },
+                                enabled = !uiState.isGistBusy
+                            ) {
+                                Text("Update Backup")
+                            }
+
+                            OutlinedButton(
+                                onClick = {
+                                    pendingGistAction = "RESTORE"
+                                    showGistWarningDialog = true
+                                },
+                                enabled = !uiState.isGistBusy
+                            ) {
+                                Text("Restore")
+                            }
+
+                            if (uiState.gistId != null) {
+                                OutlinedButton(
+                                    onClick = { showDeleteGistConfirmDialog = true },
+                                    enabled = !uiState.isGistBusy,
+                                    colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(
+                                        contentColor = MaterialTheme.colorScheme.error
+                                    )
+                                ) {
+                                    Text("Delete Gist")
+                                }
+                            }
+
+                            TextButton(onClick = viewModel::logoutGitHub) {
+                                Text("Logout")
+                            }
+                        }
+                    }
+
+                    if (uiState.gistStatusMessage != null) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = uiState.gistStatusMessage!!,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
                     }
                 }
             }
@@ -295,6 +411,194 @@ fun BackupsScreen(
             },
             confirmButton = {
                 Button(onClick = { exportedJson = null }) { Text("Done") }
+            }
+        )
+    }
+
+    // 1. GitHub PAT Entry Dialog
+    if (showPatDialog) {
+        AlertDialog(
+            onDismissRequest = { showPatDialog = false },
+            icon = { Icon(Icons.Default.Key, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+            title = { Text("GitHub Authentication", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Enter a GitHub Personal Access Token (PAT). For maximum security, use a fine-grained token with ONLY the 'gist' permission.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    OutlinedTextField(
+                        value = enteredPat,
+                        onValueChange = { enteredPat = it },
+                        label = { Text("Personal Access Token (ghp_...)") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (enteredPat.isNotBlank()) {
+                            viewModel.loginWithGitHubPat(enteredPat.trim())
+                            enteredPat = ""
+                            showPatDialog = false
+                        }
+                    },
+                    enabled = enteredPat.isNotBlank()
+                ) {
+                    Text("Validate & Connect")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPatDialog = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    // 2. Risk Warning Dialog before Backup or Restore
+    if (showGistWarningDialog) {
+        AlertDialog(
+            onDismissRequest = {
+                showGistWarningDialog = false
+                pendingGistAction = null
+            },
+            icon = { Icon(Icons.Default.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+            title = { Text("Security Notice & Risk Warning", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "• Secret Gists are UNLISTED, not private. Anyone with the gist link could view the raw file.\n" +
+                        "• TeleVault uses client-side AES-256-GCM encryption with 600,000 PBKDF2 iterations so the data on GitHub is completely unreadable without your passphrase.\n" +
+                        "• An MTProto session grants FULL account access. NEVER share your backup passphrase or token with anyone.\n" +
+                        "• If you lose your passphrase, this backup CANNOT be decrypted or recovered.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showGistWarningDialog = false
+                        showGistPassphraseDialog = true
+                    }
+                ) {
+                    Text("I Understand, Continue")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showGistWarningDialog = false
+                        pendingGistAction = null
+                    }
+                ) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    // 3. Backup Passphrase Entry Dialog
+    if (showGistPassphraseDialog) {
+        AlertDialog(
+            onDismissRequest = {
+                showGistPassphraseDialog = false
+                pendingGistAction = null
+                gistPassphrase = ""
+            },
+            icon = { Icon(Icons.Default.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+            title = {
+                Text(
+                    if (pendingGistAction == "BACKUP") "Enter Backup Passphrase" else "Enter Decryption Passphrase",
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        if (pendingGistAction == "BACKUP")
+                            "Choose a strong passphrase to encrypt your credentials with AES-256-GCM (PBKDF2 600k iterations)."
+                        else
+                            "Enter the passphrase used when creating this backup to verify integrity and decrypt your credentials.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    OutlinedTextField(
+                        value = gistPassphrase,
+                        onValueChange = { gistPassphrase = it },
+                        label = { Text("Passphrase") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (gistPassphrase.isNotBlank()) {
+                            val pass = gistPassphrase
+                            val action = pendingGistAction
+                            showGistPassphraseDialog = false
+                            gistPassphrase = ""
+                            pendingGistAction = null
+
+                            if (action == "BACKUP") {
+                                viewModel.backupToGist(pass)
+                            } else if (action == "RESTORE") {
+                                viewModel.restoreFromGist(pass)
+                            }
+                        }
+                    },
+                    enabled = gistPassphrase.isNotBlank()
+                ) {
+                    Text(if (pendingGistAction == "BACKUP") "Encrypt & Backup" else "Decrypt & Restore")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showGistPassphraseDialog = false
+                        pendingGistAction = null
+                        gistPassphrase = ""
+                    }
+                ) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    // 4. Delete Gist Confirmation Dialog
+    if (showDeleteGistConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = { showDeleteGistConfirmDialog = false },
+            icon = { Icon(Icons.Default.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+            title = { Text("Delete Backup Gist?", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "Are you sure you want to permanently delete your encrypted credentials gist from GitHub? This action cannot be undone.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showDeleteGistConfirmDialog = false
+                        viewModel.deleteGistBackup()
+                    },
+                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) {
+                    Text("Delete Permanently")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteGistConfirmDialog = false }) {
+                    Text("Cancel")
+                }
             }
         )
     }

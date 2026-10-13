@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import com.televault.feature.backups.gist.GistBackupManager
 import org.json.JSONObject
 import java.io.File
 import javax.inject.Inject
@@ -28,7 +29,12 @@ data class BackupsUiState(
     val statusMessage: String? = null,
     val showCloudUploadPrompt: Boolean = false,
     val lastExportedFileUri: android.net.Uri? = null,
-    val isBusy: Boolean = false
+    val isBusy: Boolean = false,
+    val isGitHubLoggedIn: Boolean = false,
+    val gitHubUsername: String? = null,
+    val gistId: String? = null,
+    val isGistBusy: Boolean = false,
+    val gistStatusMessage: String? = null
 )
 
 @HiltViewModel
@@ -39,13 +45,33 @@ class BackupsViewModel @Inject constructor(
     private val preferencesDataSource: TeleVaultPreferencesDataSource,
     private val databaseBackupManager: com.televault.core.work.backup.DatabaseBackupManager,
     private val telegramUploadGateway: com.televault.core.telegram.gateway.TelegramUploadGateway,
-    private val tdlibChannelResolver: com.televault.core.telegram.tdlib.TdlibChannelResolver
+    private val tdlibChannelResolver: com.televault.core.telegram.tdlib.TdlibChannelResolver,
+    private val gistBackupManager: GistBackupManager
 ) : ViewModel() {
 
     private val _statusMessage = MutableStateFlow<String?>(null)
     private val _showCloudUploadPrompt = MutableStateFlow(false)
     private val _lastExportedFileUri = MutableStateFlow<android.net.Uri?>(null)
     private val _isBusy = MutableStateFlow(false)
+
+    private val _isGitHubLoggedIn = MutableStateFlow(false)
+    private val _gitHubUsername = MutableStateFlow<String?>(null)
+    private val _gistId = MutableStateFlow<String?>(null)
+    private val _isGistBusy = MutableStateFlow(false)
+    private val _gistStatusMessage = MutableStateFlow<String?>(null)
+
+    init {
+        checkSavedGitHubState()
+    }
+
+    private fun checkSavedGitHubState() {
+        viewModelScope.launch {
+            val savedPat = gistBackupManager.getSavedPat()
+            val savedGistId = gistBackupManager.getSavedGistId()
+            _isGitHubLoggedIn.value = !savedPat.isNullOrBlank()
+            _gistId.value = savedGistId
+        }
+    }
 
     @Suppress("UNCHECKED_CAST")
     val uiState: StateFlow<BackupsUiState> = combine(
@@ -55,7 +81,12 @@ class BackupsViewModel @Inject constructor(
             _statusMessage,
             _showCloudUploadPrompt,
             _lastExportedFileUri,
-            _isBusy
+            _isBusy,
+            _isGitHubLoggedIn,
+            _gitHubUsername,
+            _gistId,
+            _isGistBusy,
+            _gistStatusMessage
         )
     ) { args ->
         val backups = args[0] as List<BackupRecordEntity>
@@ -64,6 +95,11 @@ class BackupsViewModel @Inject constructor(
         val showPrompt = args[3] as Boolean
         val uri = args[4] as android.net.Uri?
         val busy = args[5] as Boolean
+        val githubLoggedIn = args[6] as Boolean
+        val ghUsername = args[7] as String?
+        val currentGistId = args[8] as String?
+        val gistBusy = args[9] as Boolean
+        val gistStatus = args[10] as String?
 
         val pinned = backups.firstOrNull { it.isPinned }
         BackupsUiState(
@@ -73,9 +109,110 @@ class BackupsViewModel @Inject constructor(
             statusMessage = statusMsg,
             showCloudUploadPrompt = showPrompt,
             lastExportedFileUri = uri,
-            isBusy = busy
+            isBusy = busy,
+            isGitHubLoggedIn = githubLoggedIn,
+            gitHubUsername = ghUsername,
+            gistId = currentGistId,
+            isGistBusy = gistBusy,
+            gistStatusMessage = gistStatus
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), BackupsUiState())
+
+    fun loginWithGitHubPat(pat: String) {
+        _isGistBusy.value = true
+        _gistStatusMessage.value = "Validating GitHub PAT..."
+        viewModelScope.launch {
+            when (val res = gistBackupManager.loginWithPat(pat)) {
+                is com.televault.core.common.model.AppResult.Success -> {
+                    _isGitHubLoggedIn.value = true
+                    _gitHubUsername.value = res.data.login
+                    _gistId.value = gistBackupManager.getSavedGistId()
+                    _gistStatusMessage.value = "Logged in as @${res.data.login}"
+                }
+                is com.televault.core.common.model.AppResult.Error -> {
+                    _isGitHubLoggedIn.value = false
+                    _gistStatusMessage.value = "Login failed: ${res.message}"
+                }
+                else -> Unit
+            }
+            _isGistBusy.value = false
+        }
+    }
+
+    fun logoutGitHub() {
+        viewModelScope.launch {
+            gistBackupManager.logoutPat()
+            _isGitHubLoggedIn.value = false
+            _gitHubUsername.value = null
+            _gistId.value = null
+            _gistStatusMessage.value = "Logged out from GitHub"
+        }
+    }
+
+    fun backupToGist(passphrase: String) {
+        if (passphrase.isBlank()) {
+            _gistStatusMessage.value = "Passphrase cannot be empty"
+            return
+        }
+        _isGistBusy.value = true
+        _gistStatusMessage.value = "Deriving key with PBKDF2 (600k iterations) & encrypting backup..."
+        viewModelScope.launch {
+            when (val res = gistBackupManager.backupCredentials(passphrase.toCharArray())) {
+                is com.televault.core.common.model.AppResult.Success -> {
+                    _gistId.value = res.data.id
+                    _gistStatusMessage.value = "Encrypted backup successfully saved to GitHub Gist (${res.data.id})!"
+                }
+                is com.televault.core.common.model.AppResult.Error -> {
+                    _gistStatusMessage.value = "Backup failed: ${res.message}"
+                }
+                else -> Unit
+            }
+            _isGistBusy.value = false
+        }
+    }
+
+    fun restoreFromGist(passphrase: String) {
+        if (passphrase.isBlank()) {
+            _gistStatusMessage.value = "Passphrase cannot be empty"
+            return
+        }
+        _isGistBusy.value = true
+        _gistStatusMessage.value = "Fetching encrypted gist & verifying authenticity..."
+        viewModelScope.launch {
+            when (val res = gistBackupManager.restoreCredentials(passphrase.toCharArray())) {
+                is com.televault.core.common.model.AppResult.Success -> {
+                    _gistStatusMessage.value = "Credentials and sessions successfully restored! MTProto session reconnected."
+                }
+                is com.televault.core.common.model.AppResult.Error -> {
+                    _gistStatusMessage.value = "Restore failed: ${res.message}"
+                }
+                else -> Unit
+            }
+            _isGistBusy.value = false
+        }
+    }
+
+    fun deleteGistBackup() {
+        _isGistBusy.value = true
+        _gistStatusMessage.value = "Deleting backup gist from GitHub..."
+        viewModelScope.launch {
+            when (val res = gistBackupManager.deleteBackupGist()) {
+                is com.televault.core.common.model.AppResult.Success -> {
+                    _gistId.value = null
+                    _gistStatusMessage.value = "Backup gist deleted from GitHub"
+                }
+                is com.televault.core.common.model.AppResult.Error -> {
+                    _gistStatusMessage.value = "Delete failed: ${res.message}"
+                }
+                else -> Unit
+            }
+            _isGistBusy.value = false
+        }
+    }
+
+    fun dismissGistStatus() {
+        _gistStatusMessage.value = null
+    }
 
     fun triggerInstantBackup() {
         _statusMessage.value = "Starting instant backup..."

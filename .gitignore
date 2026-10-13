@@ -13,3 +13,8 @@ local.properties
 *.env
 !.env.example
 .kotlin/
+build_output/
+*.secret
+*.pem
+*.key
+*.jks
