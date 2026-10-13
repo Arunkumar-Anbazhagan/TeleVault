@@ -64,3 +64,41 @@
 4. **Verification & Testing**:
    - Added 4 unit tests in `SettingsViewModelTest.kt` verifying auto-connect on init, connecting state derivation, automatic Saved Messages chat ID resolution for 0L targets, target ID preservation, and logout teardown.
    - Added verification checklist for rotation, background/foreground, process recreation, session logout, and network transitions.
+
+## Task 4: Supergroup vs. Channel Separation & Basic Group Creation
+
+### Root Cause Analysis: Why "Supergroup" Created a Channel
+1. **Flag Mapping in `channels.createChannel` & `CreateNewSupergroupChat`**:
+   - In raw MTProto, `channels.createChannel` takes two boolean flags controlling the chat type: `broadcast:flags.0?true` (creates a Broadcast Channel) and `megagroup:flags.1?true` (creates a Supergroup).
+   - In TDLib, `CreateNewSupergroupChat(title, isForum, isChannel, ...)` takes `isForum` as argument 2 and `isChannel` as argument 3. If `isChannel` is true, it sets MTProto `broadcast=true, megagroup=false`. If false, it sets `broadcast=false, megagroup=true`.
+   - Previously, title matching logic in `getOrCreateBackupSupergroup` was overly broad (matching `"TeleVault Group"` or existing channels named `"TeleVault Cloud"`), and there was zero post-creation assertion verifying whether the returned chat was `isChannel == false` versus `isChannel == true`.
+2. **Chat Creation Authorization in Telegram (User Sessions vs. Bots)**:
+   - **Telegram API Verification**: Telegram strictly permits chat and channel creation only via MTProto USER sessions. Bot API tokens and bot accounts calling `channels.createChannel` or `messages.createChat` are rejected with `BOT_METHOD_INVALID` (bots cannot create chats or channels). Therefore, channel, supergroup, and group creation is strictly executed using the authenticated MTProto user session.
+
+### Implementation Fixes
+1. **Strict Supergroup vs. Broadcast Channel Verification (`TdlibChannelResolver.kt`)**:
+   - In `getOrCreateBackupSupergroup`: strictly passes `isChannel = false` (MTProto `megagroup=true`), and explicitly verifies that the created `chat.type` is `TdApi.ChatTypeSupergroup` with `sg.isChannel == false`. If Telegram returns a channel, an error is immediately returned.
+   - In `getOrCreateBackupChannel`: strictly passes `isChannel = true` (MTProto `broadcast=true`), and explicitly verifies that `sg.isChannel == true`.
+2. **Distinct Basic Group Creation via `messages.createChat` (`TdApi.CreateNewBasicGroupChat`)**:
+   - Added `getOrCreateBackupBasicGroup(title, invitedUserId)` in `TdlibChannelResolver.kt`.
+   - **2+ Member Requirement & `USERS_TOO_FEW` Handling**: Telegram basic groups require at least 2 participants (the creator + at least 1 other user). If `invitedUserId` is null, the resolver automatically looks up the first available bot in `BotDao` (`bot.id`). If no bot is configured and no ID is provided, it gracefully returns a clear explanation of `USERS_TOO_FEW`.
+   - **Bot Administrator Promotion**: Once created, the invited bot is automatically promoted to administrator via `TdApi.SetChatMemberStatus` with `ChatMemberStatusAdministrator` granting upload, message, and pinning rights.
+   - **Basic Group to Supergroup Migration (`migrated_to` / `upgradedToSupergroupId`)**: Implemented `checkAndResolveMigration(chatId)`. If Telegram upgrades the basic group to a supergroup, TDLib's `BasicGroup.upgradedToSupergroupId` is detected, resolved to the new supergroup ID via `TdApi.CreateSupergroupChat`, and the stored target chat ID in preferences is automatically updated.
+3. **Dedicated UI Actions & Confirmation Dialogs (`SettingsScreen.kt`)**:
+   - Created three clearly separated creation actions in the MTProto destination card:
+     - **TeleVault Cloud (Channel)**: Broadcast Channel linear stream.
+     - **TeleVault Cloud (Supergroup)**: Supergroup with forum topics ('Camera', 'WhatsApp', 'Backups').
+     - **TeleVault Group (Basic Group)**: Standard group inviting the configured bot.
+     - **Saved Messages**: 0-setup private chat with self.
+   - Added interactive Material 3 `AlertDialog` confirmation dialogs for each creation action before invoking MTProto API calls.
+   - Displayed the exact resulting chat type on active cards: `Type: Broadcast Channel`, `Type: Supergroup (Forum Topics Enabled)`, `Type: Basic Group (Standard Group)`, and `Type: Private Chat (Saved Messages)`.
+4. **Target Topic Suppression in `MultiBotUploadEngine.kt`**:
+   - Updated `MultiBotUploadEngine.kt` so that basic groups (`BASIC_GROUP` / `GROUP`) suppress forum topic threads, preventing upload failures on chats without topic support.
+5. **Testing & Verification**:
+   - Added unit tests in `TdlibChannelResolverTest.kt` verifying:
+     - Basic group creation failure when no invitees (`USERS_TOO_FEW`).
+     - Basic group creation success with bot invite and admin rights.
+     - Migration from basic group to supergroup (`upgradedToSupergroupId`).
+   - Added unit tests in `SettingsViewModelTest.kt` for channel, supergroup, and basic group creation actions.
+   - All tests passing across all modules.
+

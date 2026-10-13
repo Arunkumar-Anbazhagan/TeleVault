@@ -97,7 +97,13 @@ fun SettingsScreen(
     var tdCode by remember { mutableStateOf("") }
     var tdPassword by remember { mutableStateOf("") }
 
+    var showChannelConfirmDialog by remember { mutableStateOf(false) }
+    var showSupergroupConfirmDialog by remember { mutableStateOf(false) }
+    var showGroupConfirmDialog by remember { mutableStateOf(false) }
+    var groupInviteUserIdInput by remember { mutableStateOf("") }
+
     Surface(
+
         modifier = Modifier.fillMaxSize(),
         color = MaterialTheme.colorScheme.background
     ) {
@@ -519,6 +525,142 @@ fun SettingsScreen(
 
                                 Spacer(modifier = Modifier.height(10.dp))
 
+                                // Dialog 1: Channel Confirmation Dialog
+                                if (showChannelConfirmDialog) {
+                                    AlertDialog(
+                                        onDismissRequest = { showChannelConfirmDialog = false },
+                                        title = { Text("Create Broadcast Channel") },
+                                        text = {
+                                            Column {
+                                                Text(
+                                                    "TeleVault will create a private broadcast channel named 'TeleVault Cloud (Channel)' via your MTProto user session.\n\n" +
+                                                    "• Type: Broadcast Channel (megagroup=false, broadcast=true)\n" +
+                                                    "• Uploads will stream into a single linear broadcast feed.\n" +
+                                                    "• Verified chat type will be strictly enforced upon creation.",
+                                                    style = MaterialTheme.typography.bodyMedium
+                                                )
+                                            }
+                                        },
+                                        confirmButton = {
+                                            Button(
+                                                onClick = {
+                                                    showChannelConfirmDialog = false
+                                                    viewModel.createTeleVaultCloudChannel()
+                                                }
+                                            ) {
+                                                Text("Create Channel")
+                                            }
+                                        },
+                                        dismissButton = {
+                                            TextButton(onClick = { showChannelConfirmDialog = false }) {
+                                                Text("Cancel")
+                                            }
+                                        }
+                                    )
+                                }
+
+                                // Dialog 2: Supergroup Confirmation Dialog
+                                if (showSupergroupConfirmDialog) {
+                                    AlertDialog(
+                                        onDismissRequest = { showSupergroupConfirmDialog = false },
+                                        title = { Text("Create Supergroup Forum") },
+                                        text = {
+                                            Column {
+                                                Text(
+                                                    "TeleVault will create a private supergroup named 'TeleVault Cloud (Supergroup)' via your MTProto user session.\n\n" +
+                                                    "• Type: Supergroup Forum (megagroup=true, broadcast=false, isForum=true)\n" +
+                                                    "• Categorized topic threads ('Camera', 'WhatsApp', 'Backups') will be initialized.\n" +
+                                                    "• Configured bots will be automatically added and promoted to administrators.",
+                                                    style = MaterialTheme.typography.bodyMedium
+                                                )
+                                            }
+                                        },
+                                        confirmButton = {
+                                            Button(
+                                                onClick = {
+                                                    showSupergroupConfirmDialog = false
+                                                    viewModel.createTeleVaultCloudSupergroup()
+                                                }
+                                            ) {
+                                                Text("Create Supergroup")
+                                            }
+                                        },
+                                        dismissButton = {
+                                            TextButton(onClick = { showSupergroupConfirmDialog = false }) {
+                                                Text("Cancel")
+                                            }
+                                        }
+                                    )
+                                }
+
+                                // Dialog 3: Basic Group Confirmation Dialog
+                                if (showGroupConfirmDialog) {
+                                    AlertDialog(
+                                        onDismissRequest = { showGroupConfirmDialog = false },
+                                        title = { Text("Create Basic Group") },
+                                        text = {
+                                            Column {
+                                                Text(
+                                                    "Telegram requires at least 2 participants to create a basic group (messages.createChat). A bot or user account must be invited.\n",
+                                                    style = MaterialTheme.typography.bodyMedium
+                                                )
+                                                val defaultBot = uiState.availableBots.firstOrNull()
+                                                if (defaultBot != null) {
+                                                    Text(
+                                                        "Inviting Bot: @${defaultBot.username} (ID: ${defaultBot.id})\n" +
+                                                        "The bot will be invited and promoted as an administrator with upload permissions.",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.primary,
+                                                        fontWeight = FontWeight.Medium
+                                                    )
+                                                    Spacer(modifier = Modifier.height(8.dp))
+                                                    Text("Or enter a custom User / Bot ID to invite:", style = MaterialTheme.typography.labelSmall)
+                                                    OutlinedTextField(
+                                                        value = groupInviteUserIdInput,
+                                                        onValueChange = { groupInviteUserIdInput = it },
+                                                        placeholder = { Text(defaultBot.id.toString()) },
+                                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        singleLine = true
+                                                    )
+                                                } else {
+                                                    Text(
+                                                        "No bots found in your Bots tab. Telegram requires at least 2 members. Please enter a user or bot ID to invite:",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.error
+                                                    )
+                                                    Spacer(modifier = Modifier.height(8.dp))
+                                                    OutlinedTextField(
+                                                        value = groupInviteUserIdInput,
+                                                        onValueChange = { groupInviteUserIdInput = it },
+                                                        label = { Text("User or Bot ID") },
+                                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        singleLine = true
+                                                    )
+                                                }
+                                            }
+                                        },
+                                        confirmButton = {
+                                            val targetId = groupInviteUserIdInput.toLongOrNull() ?: uiState.availableBots.firstOrNull()?.id
+                                            Button(
+                                                onClick = {
+                                                    showGroupConfirmDialog = false
+                                                    viewModel.createTeleVaultBasicGroup(invitedUserId = targetId)
+                                                },
+                                                enabled = targetId != null && targetId > 0L
+                                            ) {
+                                                Text("Create Group")
+                                            }
+                                        },
+                                        dismissButton = {
+                                            TextButton(onClick = { showGroupConfirmDialog = false }) {
+                                                Text("Cancel")
+                                            }
+                                        }
+                                    )
+                                }
+
                                 // Option 1: Saved Messages
                                 Card(
                                     modifier = Modifier.fillMaxWidth(),
@@ -546,7 +688,7 @@ fun SettingsScreen(
                                                 if (prefs.mtprotoTargetType == "SAVED_MESSAGES") {
                                                     Spacer(modifier = Modifier.width(6.dp))
                                                     Text(
-                                                        "ACTIVE",
+                                                        "ACTIVE · Private Chat",
                                                         style = MaterialTheme.typography.labelSmall,
                                                         color = MaterialTheme.colorScheme.primary,
                                                         fontWeight = FontWeight.ExtraBold
@@ -558,6 +700,13 @@ fun SettingsScreen(
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
+                                            if (prefs.mtprotoTargetType == "SAVED_MESSAGES" && prefs.mtprotoTargetChatId != 0L) {
+                                                Text(
+                                                    "Type: Private Chat (Self) · ID: ${prefs.mtprotoTargetChatId}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.primary
+                                                )
+                                            }
                                         }
                                         Spacer(modifier = Modifier.width(8.dp))
                                         if (prefs.mtprotoTargetType != "SAVED_MESSAGES") {
@@ -600,7 +749,7 @@ fun SettingsScreen(
                                                 if (prefs.mtprotoTargetType == "CHANNEL") {
                                                     Spacer(modifier = Modifier.width(6.dp))
                                                     Text(
-                                                        "ACTIVE",
+                                                        "ACTIVE · Broadcast Channel",
                                                         style = MaterialTheme.typography.labelSmall,
                                                         color = MaterialTheme.colorScheme.primary,
                                                         fontWeight = FontWeight.ExtraBold
@@ -612,11 +761,18 @@ fun SettingsScreen(
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
+                                            if (prefs.mtprotoTargetType == "CHANNEL" && prefs.mtprotoTargetChatId != 0L) {
+                                                Text(
+                                                    "Type: Broadcast Channel (megagroup=false, broadcast=true) · ID: ${prefs.mtprotoTargetChatId}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.primary
+                                                )
+                                            }
                                         }
                                         Spacer(modifier = Modifier.width(8.dp))
                                         if (prefs.mtprotoTargetType != "CHANNEL") {
                                             OutlinedButton(
-                                                onClick = { viewModel.createTeleVaultCloudChannel() },
+                                                onClick = { showChannelConfirmDialog = true },
                                                 enabled = !uiState.isTdLibBusy && uiState.tdLibAuthState is TdLibAuthState.Authenticated
                                             ) {
                                                 Text(if (uiState.tdLibAuthState is TdLibAuthState.Authenticated) "Connect" else "Connecting...")
@@ -627,7 +783,7 @@ fun SettingsScreen(
 
                                 Spacer(modifier = Modifier.height(8.dp))
 
-                                // Option 3: TeleVault Cloud (Supergroup Topics)
+                                // Option 3: TeleVault Cloud (Supergroup Forum)
                                 Card(
                                     modifier = Modifier.fillMaxWidth(),
                                     shape = RoundedCornerShape(12.dp),
@@ -654,7 +810,7 @@ fun SettingsScreen(
                                                 if (prefs.mtprotoTargetType == "SUPERGROUP") {
                                                     Spacer(modifier = Modifier.width(6.dp))
                                                     Text(
-                                                        "ACTIVE",
+                                                        "ACTIVE · Supergroup Forum",
                                                         style = MaterialTheme.typography.labelSmall,
                                                         color = MaterialTheme.colorScheme.primary,
                                                         fontWeight = FontWeight.ExtraBold
@@ -662,15 +818,22 @@ fun SettingsScreen(
                                                 }
                                             }
                                             Text(
-                                                "Forum supergroup with categorized topic sections (Camera, WhatsApp, Backups, etc.).",
+                                                "Supergroup with categorized topic sections (Camera, WhatsApp, Backups, etc.).",
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
+                                            if (prefs.mtprotoTargetType == "SUPERGROUP" && prefs.mtprotoTargetChatId != 0L) {
+                                                Text(
+                                                    "Type: Supergroup Forum (megagroup=true, broadcast=false, topics) · ID: ${prefs.mtprotoTargetChatId}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.primary
+                                                )
+                                            }
                                         }
                                         Spacer(modifier = Modifier.width(8.dp))
                                         if (prefs.mtprotoTargetType != "SUPERGROUP") {
                                             OutlinedButton(
-                                                onClick = { viewModel.createTeleVaultCloudSupergroup() },
+                                                onClick = { showSupergroupConfirmDialog = true },
                                                 enabled = !uiState.isTdLibBusy && uiState.tdLibAuthState is TdLibAuthState.Authenticated
                                             ) {
                                                 Text(if (uiState.tdLibAuthState is TdLibAuthState.Authenticated) "Connect" else "Connecting...")
@@ -678,6 +841,68 @@ fun SettingsScreen(
                                         }
                                     }
                                 }
+
+                                Spacer(modifier = Modifier.height(8.dp))
+
+                                // Option 4: TeleVault Group (Basic Group)
+                                Card(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = CardDefaults.cardColors(
+                                        containerColor = if (prefs.mtprotoTargetType == "BASIC_GROUP")
+                                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
+                                        else
+                                            MaterialTheme.colorScheme.surface
+                                    )
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Text(
+                                                    "TeleVault Group (Basic Group)",
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                                if (prefs.mtprotoTargetType == "BASIC_GROUP") {
+                                                    Spacer(modifier = Modifier.width(6.dp))
+                                                    Text(
+                                                        "ACTIVE · Basic Group",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.primary,
+                                                        fontWeight = FontWeight.ExtraBold
+                                                    )
+                                                }
+                                            }
+                                            Text(
+                                                "Standard 2+ member group with your bot invited and promoted as administrator.",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            if (prefs.mtprotoTargetType == "BASIC_GROUP" && prefs.mtprotoTargetChatId != 0L) {
+                                                Text(
+                                                    "Type: Basic Group (Standard Group) · ID: ${prefs.mtprotoTargetChatId}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.primary
+                                                )
+                                            }
+                                        }
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        if (prefs.mtprotoTargetType != "BASIC_GROUP") {
+                                            OutlinedButton(
+                                                onClick = { showGroupConfirmDialog = true },
+                                                enabled = !uiState.isTdLibBusy && uiState.tdLibAuthState is TdLibAuthState.Authenticated
+                                            ) {
+                                                Text(if (uiState.tdLibAuthState is TdLibAuthState.Authenticated) "Create Group" else "Connecting...")
+                                            }
+                                        }
+                                    }
+                                }
+
 
                                 if (uiState.channelActionStatus != null) {
                                     Spacer(modifier = Modifier.height(8.dp))

@@ -49,15 +49,20 @@ class TdlibChannelResolverTest {
                     }
                     TdApi.GetChat.CONSTRUCTOR -> {
                         val req = query as TdApi.GetChat
-                        val chat = if (req.chatId == 101L) {
-                            TdApi.Chat().apply {
+                        val chat = when (req.chatId) {
+                            101L -> TdApi.Chat().apply {
                                 id = 101L
                                 title = "TeleVault Cloud"
                                 type = TdApi.ChatTypeSupergroup(1001L, false)
                                 viewAsTopics = true
                             }
-                        } else {
-                            TdApi.Chat().apply {
+                            50505L -> TdApi.Chat().apply {
+                                id = 50505L
+                                title = "TeleVault Group"
+                                type = TdApi.ChatTypeBasicGroup(606L)
+                                viewAsTopics = false
+                            }
+                            else -> TdApi.Chat().apply {
                                 id = 102L
                                 title = "Some Regular Group"
                                 type = TdApi.ChatTypeBasicGroup(500L)
@@ -72,11 +77,47 @@ class TdlibChannelResolverTest {
                         val newChat = TdApi.Chat().apply {
                             id = 999999L
                             title = req.title
-                            type = TdApi.ChatTypeSupergroup(888L, false)
+                            type = TdApi.ChatTypeSupergroup(888L, req.isChannel)
                             viewAsTopics = req.isForum
                         }
                         @Suppress("UNCHECKED_CAST")
                         callback?.invoke(AppResult.Success(newChat as T))
+                    }
+                    TdApi.CreateNewBasicGroupChat.CONSTRUCTOR -> {
+                        val req = query as TdApi.CreateNewBasicGroupChat
+                        if (req.userIds.isEmpty()) {
+                            callback?.invoke(AppResult.Error(IllegalArgumentException("USERS_TOO_FEW"), "USERS_TOO_FEW"))
+                        } else {
+                            val created = TdApi.CreatedBasicGroupChat(50505L, TdApi.FailedToAddMembers(emptyArray()))
+                            @Suppress("UNCHECKED_CAST")
+                            callback?.invoke(AppResult.Success(created as T))
+                        }
+                    }
+                    TdApi.GetBasicGroup.CONSTRUCTOR -> {
+                        val req = query as TdApi.GetBasicGroup
+                        val basicGroup = TdApi.BasicGroup().apply {
+                            id = req.basicGroupId
+                            memberCount = 2
+                            isActive = true
+                            upgradedToSupergroupId = 0L
+                        }
+                        @Suppress("UNCHECKED_CAST")
+                        callback?.invoke(AppResult.Success(basicGroup as T))
+                    }
+
+                    TdApi.CreateSupergroupChat.CONSTRUCTOR -> {
+                        val req = query as TdApi.CreateSupergroupChat
+                        val migratedChat = TdApi.Chat().apply {
+                            id = 70707L
+                            title = "TeleVault Group (Migrated)"
+                            type = TdApi.ChatTypeSupergroup(req.supergroupId, false)
+                        }
+                        @Suppress("UNCHECKED_CAST")
+                        callback?.invoke(AppResult.Success(migratedChat as T))
+                    }
+                    TdApi.SetChatMemberStatus.CONSTRUCTOR -> {
+                        @Suppress("UNCHECKED_CAST")
+                        callback?.invoke(AppResult.Success(TdApi.Ok() as T))
                     }
                     TdApi.GetForumTopics.CONSTRUCTOR -> {
                         val topicInfo = TdApi.ForumTopicInfo().apply {
@@ -149,4 +190,66 @@ class TdlibChannelResolverTest {
         assertTrue(result is AppResult.Success)
         assertEquals(42L, (result as AppResult.Success).data)
     }
+
+    @Test
+    fun testCreateBasicGroupRequiresInvitedUserWhenNoBot() = runTest {
+        val result = resolver.getOrCreateBackupBasicGroup("Brand New Group", null)
+        assertTrue(result is AppResult.Error)
+        assertTrue((result as AppResult.Error).message.contains("USERS_TOO_FEW"))
+    }
+
+    @Test
+    fun testCreateBasicGroupSuccessWithInvitedBot() = runTest {
+        val result = resolver.getOrCreateBackupBasicGroup("Brand New Group", 12345678L)
+        assertTrue(result is AppResult.Success)
+        assertEquals(50505L, (result as AppResult.Success).data)
+    }
+
+    @Test
+    fun testCreateBasicGroupHandlesMigrationToSupergroup() = runTest {
+        // Mock returning chat 50505L with basic group id 808L (which migrates to supergroup 777L)
+        val customClientManager = object : TdLibClientManager() {
+            override fun <T : TdApi.Object> send(query: TdApi.Function<T>, callback: ((AppResult<T>) -> Unit)?) {
+                when (query.constructor) {
+                    TdApi.LoadChats.CONSTRUCTOR -> callback?.invoke(AppResult.Success(TdApi.Ok() as T))
+                    TdApi.GetChats.CONSTRUCTOR -> callback?.invoke(AppResult.Success(TdApi.Chats(0, longArrayOf()) as T))
+                    TdApi.CreateNewBasicGroupChat.CONSTRUCTOR -> {
+                        val created = TdApi.CreatedBasicGroupChat(50505L, TdApi.FailedToAddMembers(emptyArray()))
+                        callback?.invoke(AppResult.Success(created as T))
+                    }
+                    TdApi.GetChat.CONSTRUCTOR -> {
+                        val chat = TdApi.Chat().apply {
+                            id = 50505L
+                            title = "TeleVault Group"
+                            type = TdApi.ChatTypeBasicGroup(808L)
+                        }
+                        callback?.invoke(AppResult.Success(chat as T))
+                    }
+                    TdApi.GetBasicGroup.CONSTRUCTOR -> {
+                        val bg = TdApi.BasicGroup().apply {
+                            id = 808L
+                            upgradedToSupergroupId = 777L
+                        }
+                        callback?.invoke(AppResult.Success(bg as T))
+                    }
+                    TdApi.CreateSupergroupChat.CONSTRUCTOR -> {
+                        val migratedChat = TdApi.Chat().apply {
+                            id = 70707L
+                            title = "TeleVault Group (Migrated)"
+                            type = TdApi.ChatTypeSupergroup(777L, false)
+                        }
+                        callback?.invoke(AppResult.Success(migratedChat as T))
+                    }
+                    TdApi.SetChatMemberStatus.CONSTRUCTOR -> callback?.invoke(AppResult.Success(TdApi.Ok() as T))
+                    TdApi.SendMessage.CONSTRUCTOR -> callback?.invoke(AppResult.Success(TdApi.Message() as T))
+                    else -> callback?.invoke(AppResult.Success(TdApi.Ok() as T))
+                }
+            }
+        }
+        val customResolver = TdlibChannelResolver(customClientManager)
+        val result = customResolver.getOrCreateBackupBasicGroup("Brand New Group", 12345678L)
+        assertTrue(result is AppResult.Success)
+        assertEquals(70707L, (result as AppResult.Success).data)
+    }
 }
+

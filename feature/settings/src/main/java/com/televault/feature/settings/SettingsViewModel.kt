@@ -22,6 +22,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import com.televault.core.data.database.dao.BotDao
+import com.televault.core.data.database.entity.BotEntity
+import com.televault.core.common.model.BotStatus
 import com.televault.core.telegram.tdlib.TdLibClientManager
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -36,7 +39,8 @@ data class SettingsUiState(
     val channelActionStatus: String? = null,
     val isBatteryOptimizationIgnored: Boolean = true,
     val hasConfiguredSession: Boolean = false,
-    val isSessionConnecting: Boolean = false
+    val isSessionConnecting: Boolean = false,
+    val availableBots: List<BotEntity> = emptyList()
 )
 
 private data class DynamicSettingsState(
@@ -53,8 +57,37 @@ class SettingsViewModel @Inject constructor(
     private val preferencesDataSource: TeleVaultPreferencesDataSource,
     private val tdLibAuthManager: TdLibAuthManager,
     private val tdLibClientManager: TdLibClientManager,
-    private val channelResolver: TdlibChannelResolver
+    private val channelResolver: TdlibChannelResolver,
+    private val botDao: BotDao
 ) : ViewModel() {
+
+    // Secondary constructor for unit testing without BotDao
+    constructor(
+        context: Context,
+        preferencesDataSource: TeleVaultPreferencesDataSource,
+        tdLibAuthManager: TdLibAuthManager,
+        tdLibClientManager: TdLibClientManager,
+        channelResolver: TdlibChannelResolver
+    ) : this(
+        context,
+        preferencesDataSource,
+        tdLibAuthManager,
+        tdLibClientManager,
+        channelResolver,
+        object : BotDao {
+            override suspend fun insertOrUpdate(bot: BotEntity) = 0L
+            override suspend fun update(bot: BotEntity) {}
+            override suspend fun getById(id: Long) = null
+            override suspend fun getByToken(token: String) = null
+            override suspend fun getAvailableBots() = emptyList<BotEntity>()
+            override fun getAllFlow() = kotlinx.coroutines.flow.flowOf(emptyList<BotEntity>())
+            override fun getActiveBotCountFlow() = kotlinx.coroutines.flow.flowOf(0)
+            override suspend fun updateStatus(id: Long, status: BotStatus, retryUntil: Long) {}
+            override suspend fun incrementFailure(id: Long) {}
+            override suspend fun resetFailure(id: Long) {}
+            override suspend fun deleteById(id: Long) {}
+        }
+    )
 
     private val _isBatteryOptimizationIgnored = MutableStateFlow(BatteryOptimizationHelper.isIgnoringBatteryOptimizations(context))
     val isBatteryOptimizationIgnored: StateFlow<Boolean> = _isBatteryOptimizationIgnored.asStateFlow()
@@ -104,8 +137,9 @@ class SettingsViewModel @Inject constructor(
     val uiState: StateFlow<SettingsUiState> = combine(
         preferencesDataSource.preferencesFlow,
         dynamicStateFlow,
-        _isBatteryOptimizationIgnored
-    ) { prefs, dyn, batteryIgnored ->
+        _isBatteryOptimizationIgnored,
+        botDao.getAllFlow()
+    ) { prefs, dyn, batteryIgnored, bots ->
         val dummyVars = CaptionVariables(
             fileName = "IMG_20261012_143000.jpg",
             relativePath = "DCIM/Camera/IMG_20261012_143000.jpg",
@@ -141,9 +175,11 @@ class SettingsViewModel @Inject constructor(
             channelActionStatus = dyn.channelActionStatus,
             isBatteryOptimizationIgnored = batteryIgnored,
             hasConfiguredSession = hasConfigured,
-            isSessionConnecting = isConnecting
+            isSessionConnecting = isConnecting,
+            availableBots = bots
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), SettingsUiState())
+
 
 
     // Dual-Engine & MTProto Actions
@@ -275,7 +311,7 @@ class SettingsViewModel @Inject constructor(
                 is AppResult.Success -> {
                     preferencesDataSource.setMtprotoTargetChat(res.data, title)
                     preferencesDataSource.setMtprotoTargetType("CHANNEL")
-                    _channelActionStatus.value = "Linked to $title (ID: ${res.data})"
+                    _channelActionStatus.value = "Linked to $title (ID: ${res.data}) [Broadcast Channel]"
                 }
                 is AppResult.Error -> {
                     _channelActionStatus.value = "Failed to create channel: ${res.message}"
@@ -296,7 +332,7 @@ class SettingsViewModel @Inject constructor(
                 is AppResult.Success -> {
                     preferencesDataSource.setMtprotoTargetChat(res.data, title)
                     preferencesDataSource.setMtprotoTargetType("SUPERGROUP")
-                    _channelActionStatus.value = "Linked to $title (ID: ${res.data}) with topic sections enabled"
+                    _channelActionStatus.value = "Linked to $title (ID: ${res.data}) [Supergroup with Topics]"
                 }
                 is AppResult.Error -> {
                     _channelActionStatus.value = "Failed to create supergroup: ${res.message}"
@@ -306,6 +342,28 @@ class SettingsViewModel @Inject constructor(
             _isTdLibBusy.value = false
         }
     }
+
+    fun createTeleVaultBasicGroup(
+        title: String = "TeleVault Group",
+        invitedUserId: Long? = null
+    ) {
+        _isTdLibBusy.value = true
+        viewModelScope.launch(Dispatchers.IO) {
+            when (val res = channelResolver.getOrCreateBackupBasicGroup(title, invitedUserId)) {
+                is AppResult.Success -> {
+                    preferencesDataSource.setMtprotoTargetChat(res.data, title)
+                    preferencesDataSource.setMtprotoTargetType("BASIC_GROUP")
+                    _channelActionStatus.value = "Linked to $title (ID: ${res.data}) [Basic Group]"
+                }
+                is AppResult.Error -> {
+                    _channelActionStatus.value = "Failed to create group: ${res.message}"
+                }
+                else -> Unit
+            }
+            _isTdLibBusy.value = false
+        }
+    }
+
 
     fun setUploadPreviewsEnabled(enabled: Boolean) {
         viewModelScope.launch {

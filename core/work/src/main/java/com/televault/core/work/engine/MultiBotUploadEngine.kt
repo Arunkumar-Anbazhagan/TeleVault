@@ -332,12 +332,13 @@ class MultiBotUploadEngine @Inject constructor(
         } else null
 
         // 8. Dispatch Upload via TelegramUploadGateway
-        // When MTProto destination is CHANNEL or SAVED_MESSAGES, destinationTopic shouldn't be forced into topic threads
-        val targetTopic = if (isUserAccount && (prefs.mtprotoTargetType == "SAVED_MESSAGES" || prefs.mtprotoTargetType == "CHANNEL")) {
+        // When MTProto destination is CHANNEL, SAVED_MESSAGES, or BASIC_GROUP, destinationTopic shouldn't be forced into topic threads
+        val targetTopic = if (isUserAccount && (prefs.mtprotoTargetType == "SAVED_MESSAGES" || prefs.mtprotoTargetType == "CHANNEL" || prefs.mtprotoTargetType == "BASIC_GROUP" || prefs.mtprotoTargetType == "GROUP")) {
             null
         } else {
             item.destinationTopic
         }
+
 
         val uploadItem = com.televault.core.telegram.gateway.UploadItem(
             id = item.id.toString(),

@@ -193,4 +193,77 @@ class SettingsViewModelTest {
         coVerify { preferencesDataSource.setMtprotoTargetChat(0L, "Saved Messages") }
         coVerify { preferencesDataSource.setMtprotoTargetType("SAVED_MESSAGES") }
     }
+
+    @Test
+    fun testCreateTeleVaultCloudChannel_updatesPreferencesWithChannelType() = runTest(testDispatcher) {
+        coEvery { channelResolver.getOrCreateBackupChannel(any(), any()) } returns AppResult.Success(112233L)
+
+        val viewModel = SettingsViewModel(
+            context = context,
+            preferencesDataSource = preferencesDataSource,
+            tdLibAuthManager = tdLibAuthManager,
+            tdLibClientManager = tdLibClientManager,
+            channelResolver = channelResolver
+        )
+
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.uiState.collect()
+        }
+        testScheduler.advanceUntilIdle()
+
+        viewModel.createTeleVaultCloudChannel()
+        testScheduler.advanceUntilIdle()
+
+        coVerify { preferencesDataSource.setMtprotoTargetChat(112233L, "TeleVault Cloud (Channel)") }
+        coVerify { preferencesDataSource.setMtprotoTargetType("CHANNEL") }
+    }
+
+    @Test
+    fun testCreateTeleVaultCloudSupergroup_updatesPreferencesWithSupergroupType() = runTest(testDispatcher) {
+        coEvery { channelResolver.getOrCreateBackupSupergroup(any(), any(), any()) } returns AppResult.Success(445566L)
+
+        val viewModel = SettingsViewModel(
+            context = context,
+            preferencesDataSource = preferencesDataSource,
+            tdLibAuthManager = tdLibAuthManager,
+            tdLibClientManager = tdLibClientManager,
+            channelResolver = channelResolver
+        )
+
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.uiState.collect()
+        }
+        testScheduler.advanceUntilIdle()
+
+        viewModel.createTeleVaultCloudSupergroup()
+        testScheduler.advanceUntilIdle()
+
+        coVerify { preferencesDataSource.setMtprotoTargetChat(445566L, "TeleVault Cloud (Supergroup)") }
+        coVerify { preferencesDataSource.setMtprotoTargetType("SUPERGROUP") }
+    }
+
+    @Test
+    fun testCreateTeleVaultBasicGroup_updatesPreferencesWithBasicGroupType() = runTest(testDispatcher) {
+        coEvery { channelResolver.getOrCreateBackupBasicGroup(any(), any()) } returns AppResult.Success(778899L)
+
+        val viewModel = SettingsViewModel(
+            context = context,
+            preferencesDataSource = preferencesDataSource,
+            tdLibAuthManager = tdLibAuthManager,
+            tdLibClientManager = tdLibClientManager,
+            channelResolver = channelResolver
+        )
+
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.uiState.collect()
+        }
+        testScheduler.advanceUntilIdle()
+
+        viewModel.createTeleVaultBasicGroup("TeleVault Group", 9999L)
+        testScheduler.advanceUntilIdle()
+
+        coVerify { preferencesDataSource.setMtprotoTargetChat(778899L, "TeleVault Group") }
+        coVerify { preferencesDataSource.setMtprotoTargetType("BASIC_GROUP") }
+    }
 }
+
