@@ -100,7 +100,8 @@ open class GistBackupManager @Inject constructor(
             "proxyHost" to prefs.proxyHost,
             "proxyPort" to prefs.proxyPort.toString(),
             "proxyType" to prefs.proxyType,
-            "uploadPreviewsEnabled" to prefs.uploadPreviewsEnabled.toString()
+            "uploadPreviewsEnabled" to prefs.uploadPreviewsEnabled.toString(),
+            "mediaUploadMode" to prefs.mediaUploadMode
         )
 
         val payload = TeleVaultCredentialBackupPayload(
@@ -264,6 +265,7 @@ open class GistBackupManager @Inject constructor(
             payload.appSettings["enableSmartTagging"]?.toBooleanStrictOrNull()?.let { preferencesDataSource.setEnableSmartTagging(it) }
             payload.appSettings["globalEncryptionEnabled"]?.toBooleanStrictOrNull()?.let { preferencesDataSource.setGlobalEncryptionEnabled(it) }
             payload.appSettings["uploadPreviewsEnabled"]?.toBooleanStrictOrNull()?.let { preferencesDataSource.setUploadPreviewsEnabled(it) }
+            payload.appSettings["mediaUploadMode"]?.let { preferencesDataSource.setMediaUploadMode(it) }
 
             // 6. Automatically initialize and reconnect MTProto user session without re-login
             if (payload.telegramApiId != 0 && payload.telegramApiHash.isNotBlank()) {

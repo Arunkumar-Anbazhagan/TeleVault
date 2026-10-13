@@ -72,7 +72,10 @@ class TdlibUploadEngineTest {
             }
         }
 
-        uploadEngine = TdlibUploadEngine(mockClientManager)
+        uploadEngine = TdlibUploadEngine(
+            clientManager = mockClientManager,
+            ioDispatcher = kotlinx.coroutines.Dispatchers.Unconfined
+        )
     }
 
     @Test

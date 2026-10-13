@@ -1012,6 +1012,96 @@ fun SettingsScreen(
                         checked = prefs.uploadPreviewsEnabled,
                         onCheckedChange = viewModel::setUploadPreviewsEnabled
                     )
+
+                    if (prefs.uploadPreviewsEnabled) {
+                        Spacer(modifier = Modifier.height(16.dp))
+                        Text(
+                            text = "Media Upload Quality & Previews",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        // Option 1: File with thumbnail (original quality)
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { viewModel.setMediaUploadMode("DOCUMENT_WITH_THUMBNAIL") },
+                            shape = RoundedCornerShape(10.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = if (prefs.mediaUploadMode == "DOCUMENT_WITH_THUMBNAIL")
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
+                                else
+                                    MaterialTheme.colorScheme.surface
+                            )
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                RadioButton(
+                                    selected = prefs.mediaUploadMode == "DOCUMENT_WITH_THUMBNAIL",
+                                    onClick = { viewModel.setMediaUploadMode("DOCUMENT_WITH_THUMBNAIL") }
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Column {
+                                    Text(
+                                        "Upload as file with thumbnail (original quality)",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        "Preserves full original bytes without re-compression. Generates and embeds a 320px JPEG thumbnail so previews render in chat.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        // Option 2: Photo (compressed preview)
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { viewModel.setMediaUploadMode("PHOTO_PREVIEW") },
+                            shape = RoundedCornerShape(10.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = if (prefs.mediaUploadMode == "PHOTO_PREVIEW")
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
+                                else
+                                    MaterialTheme.colorScheme.surface
+                            )
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                RadioButton(
+                                    selected = prefs.mediaUploadMode == "PHOTO_PREVIEW",
+                                    onClick = { viewModel.setMediaUploadMode("PHOTO_PREVIEW") }
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Column {
+                                    Text(
+                                        "Upload as photo (compressed preview)",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        "Uploads images as native Telegram photos with automatic server-generated previews for instant display in chats.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
 

@@ -127,6 +127,8 @@ class TelegramUploadGatewayTest {
                 mimeType: String,
                 caption: String?,
                 thumbnailPath: String?,
+                asPhoto: Boolean,
+                uploadPreviewsEnabled: Boolean,
                 onProgress: ((Long, Long) -> Unit)?
             ): AppResult<TdlibUploadResult> {
                 mtprotoCalled = true

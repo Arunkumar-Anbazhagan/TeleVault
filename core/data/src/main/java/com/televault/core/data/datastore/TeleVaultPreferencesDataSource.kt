@@ -48,7 +48,8 @@ data class UserPreferences(
     val mtprotoTargetChatId: Long = 0L,
     val mtprotoTargetTitle: String = "Saved Messages",
     val mtprotoTargetType: String = "SAVED_MESSAGES", // "SAVED_MESSAGES", "CHANNEL", or "SUPERGROUP"
-    val uploadPreviewsEnabled: Boolean = true
+    val uploadPreviewsEnabled: Boolean = true,
+    val mediaUploadMode: String = "DOCUMENT_WITH_THUMBNAIL" // "PHOTO_PREVIEW" vs "DOCUMENT_WITH_THUMBNAIL"
 )
 
 @Singleton
@@ -91,6 +92,7 @@ open class TeleVaultPreferencesDataSource internal constructor(
         val MTPROTO_TARGET_TITLE = stringPreferencesKey("mtproto_target_title")
         val MTPROTO_TARGET_TYPE = stringPreferencesKey("mtproto_target_type")
         val UPLOAD_PREVIEWS_ENABLED = booleanPreferencesKey("upload_previews_enabled")
+        val MEDIA_UPLOAD_MODE = stringPreferencesKey("media_upload_mode")
     }
 
     open val preferencesFlow: Flow<UserPreferences> = context?.dataStore?.data?.map { prefs ->
@@ -119,7 +121,8 @@ open class TeleVaultPreferencesDataSource internal constructor(
             mtprotoTargetChatId = prefs[Keys.MTPROTO_TARGET_CHAT_ID] ?: 0L,
             mtprotoTargetTitle = prefs[Keys.MTPROTO_TARGET_TITLE] ?: "Saved Messages",
             mtprotoTargetType = prefs[Keys.MTPROTO_TARGET_TYPE] ?: "SAVED_MESSAGES",
-            uploadPreviewsEnabled = prefs[Keys.UPLOAD_PREVIEWS_ENABLED] ?: true
+            uploadPreviewsEnabled = prefs[Keys.UPLOAD_PREVIEWS_ENABLED] ?: true,
+            mediaUploadMode = prefs[Keys.MEDIA_UPLOAD_MODE] ?: "DOCUMENT_WITH_THUMBNAIL"
         )
     } ?: kotlinx.coroutines.flow.flowOf(UserPreferences())
 
@@ -183,6 +186,11 @@ open class TeleVaultPreferencesDataSource internal constructor(
             it[Keys.UPLOAD_PREVIEWS_ENABLED] = enabled
         }
     }
+    suspend fun setMediaUploadMode(mode: String) {
+        context?.dataStore?.edit {
+            it[Keys.MEDIA_UPLOAD_MODE] = mode
+        }
+    }
 
     suspend fun restoreAllPreferences(prefs: UserPreferences) {
         context?.dataStore?.edit {
@@ -211,6 +219,7 @@ open class TeleVaultPreferencesDataSource internal constructor(
             it[Keys.MTPROTO_TARGET_TITLE] = prefs.mtprotoTargetTitle
             it[Keys.MTPROTO_TARGET_TYPE] = prefs.mtprotoTargetType
             it[Keys.UPLOAD_PREVIEWS_ENABLED] = prefs.uploadPreviewsEnabled
+            it[Keys.MEDIA_UPLOAD_MODE] = prefs.mediaUploadMode
         }
     }
 }

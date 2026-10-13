@@ -8,6 +8,9 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.drinkless.tdlib.TdApi
 import java.io.File
 import java.io.FileNotFoundException
@@ -15,23 +18,28 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 @Singleton
-open class TdlibUploadEngine @Inject constructor(
+open class TdlibUploadEngine(
     private val clientManager: TdLibClientManager,
     @ApplicationContext private val context: Context? = null,
-    private val thumbnailGenerator: ThumbnailGenerator = ThumbnailGenerator()
+    private val thumbnailGenerator: ThumbnailGenerator = ThumbnailGenerator(),
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) {
 
+    @Inject
+    constructor(
+        clientManager: TdLibClientManager,
+        @ApplicationContext context: Context?,
+        thumbnailGenerator: ThumbnailGenerator
+    ) : this(
+        clientManager = clientManager,
+        context = context,
+        thumbnailGenerator = thumbnailGenerator,
+        ioDispatcher = Dispatchers.IO
+    )
+
     /**
-     * Uploads a document directly via MTProto to Telegram.
+     * Uploads a document or media file directly via MTProto to Telegram.
      * Supports up to 2GB standard or 4GB for Premium accounts without 50MB Bot API restrictions.
-     *
-     * @param chatId Telegram Chat ID (e.g. Saved Messages or Channel)
-     * @param messageThreadId Forum topic ID if uploading to a specific topic
-     * @param filePath Absolute path of the local file
-     * @param fileName Display file name
-     * @param mimeType MIME type of the file
-     * @param caption Rich HTML caption formatted according to TeleVault caption schema
-     * @param onProgress Callback invoked on upload progress with (uploadedBytes, totalBytes)
      */
     open suspend fun uploadDocument(
         chatId: Long,
@@ -42,6 +50,30 @@ open class TdlibUploadEngine @Inject constructor(
         caption: String? = null,
         thumbnailPath: String? = null,
         onProgress: ((uploadedBytes: Long, totalBytes: Long) -> Unit)? = null
+    ): AppResult<TdlibUploadResult> = uploadDocument(
+        chatId = chatId,
+        messageThreadId = messageThreadId,
+        filePath = filePath,
+        fileName = fileName,
+        mimeType = mimeType,
+        caption = caption,
+        thumbnailPath = thumbnailPath,
+        asPhoto = false,
+        uploadPreviewsEnabled = true,
+        onProgress = onProgress
+    )
+
+    open suspend fun uploadDocument(
+        chatId: Long,
+        messageThreadId: Long? = null,
+        filePath: String,
+        fileName: String,
+        mimeType: String,
+        caption: String? = null,
+        thumbnailPath: String? = null,
+        asPhoto: Boolean = false,
+        uploadPreviewsEnabled: Boolean = true,
+        onProgress: ((uploadedBytes: Long, totalBytes: Long) -> Unit)? = null
     ): AppResult<TdlibUploadResult> = coroutineScope {
         val file = File(filePath)
         if (!file.exists()) {
@@ -51,28 +83,27 @@ open class TdlibUploadEngine @Inject constructor(
         // Format rich caption entities via TDLib HTML parser
         val formattedCaption = parseCaption(caption)
 
-        // Generate or resolve thumbnail for media files (images and videos)
+        // Generate or resolve thumbnail for media files off the main thread
         val cacheDir = context?.cacheDir ?: File(System.getProperty("java.io.tmpdir") ?: ".")
-        var tempThumbFile: File? = null
-        val thumbResult = try {
-            if (!thumbnailPath.isNullOrBlank() && File(thumbnailPath).exists()) {
-                val tFile = File(thumbnailPath)
-                tempThumbFile = tFile
-                // Resolve dimensions if possible or default to 320x320
-                val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                android.graphics.BitmapFactory.decodeFile(tFile.absolutePath, bounds)
-                val w = if (bounds.outWidth > 0) bounds.outWidth else 320
-                val h = if (bounds.outHeight > 0) bounds.outHeight else 320
-                ThumbnailGenerator.ThumbnailResult(tFile, w, h)
-            } else {
-                val generated = thumbnailGenerator.generateThumbnail(file, mimeType, cacheDir)
-                if (generated != null) tempThumbFile = generated.file
-                generated
+        val thumbResult = if (uploadPreviewsEnabled) {
+            withContext(ioDispatcher) {
+                try {
+                    if (!thumbnailPath.isNullOrBlank() && File(thumbnailPath).exists()) {
+                        val tFile = File(thumbnailPath)
+                        val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                        android.graphics.BitmapFactory.decodeFile(tFile.absolutePath, bounds)
+                        val w = if (bounds.outWidth > 0) bounds.outWidth else 320
+                        val h = if (bounds.outHeight > 0) bounds.outHeight else 320
+                        ThumbnailGenerator.ThumbnailResult(tFile, w, h)
+                    } else {
+                        thumbnailGenerator.generateThumbnail(file, mimeType, cacheDir)
+                    }
+                } catch (e: Exception) {
+                    StructuredLogger.w("TdlibUploadEngine", "Thumbnail resolution failed: ${e.message}")
+                    null
+                }
             }
-        } catch (e: Exception) {
-            StructuredLogger.w("TdlibUploadEngine", "Thumbnail resolution failed: ${e.message}")
-            null
-        }
+        } else null
 
         val inputThumbnail = thumbResult?.let { thumb ->
             TdApi.InputThumbnail(
@@ -90,17 +121,63 @@ open class TdlibUploadEngine @Inject constructor(
         } else {
             StructuredLogger.d(
                 "TdlibUploadEngine",
-                "No thumbnail attached for $fileName (mimeType=$mimeType)"
+                "No thumbnail attached for $fileName (mimeType=$mimeType, previewsEnabled=$uploadPreviewsEnabled)"
             )
         }
 
         val inputFile = TdApi.InputFileLocal(filePath)
-        val content = TdApi.InputMessageDocument(
-            inputFile,
-            inputThumbnail,
-            false, // disableContentTypeDetection
-            formattedCaption
-        )
+        val ext = file.extension.lowercase()
+        val isImage = mimeType.startsWith("image/", ignoreCase = true) ||
+                ext in listOf("jpg", "jpeg", "png", "webp", "bmp", "heic", "heif")
+        val isVideo = mimeType.startsWith("video/", ignoreCase = true) ||
+                ext in listOf("mp4", "mkv", "mov", "avi", "webm", "3gp", "ts")
+
+        val content: TdApi.InputMessageContent = when {
+            asPhoto && isImage -> {
+                val (w, h) = withContext(ioDispatcher) { getImageDimensions(file) }
+                val photoW = if (w > 0) w else (thumbResult?.width ?: 0)
+                val photoH = if (h > 0) h else (thumbResult?.height ?: 0)
+                TdApi.InputMessagePhoto(
+                    inputFile,
+                    inputThumbnail,
+                    IntArray(0),
+                    photoW,
+                    photoH,
+                    formattedCaption,
+                    false,
+                    null,
+                    false
+                )
+            }
+            isVideo && uploadPreviewsEnabled -> {
+                val (dur, w, h) = withContext(ioDispatcher) { getVideoMetadata(file) }
+                val vidW = if (w > 0) w else (thumbResult?.width ?: 0)
+                val vidH = if (h > 0) h else (thumbResult?.height ?: 0)
+                TdApi.InputMessageVideo(
+                    inputFile,
+                    inputThumbnail,
+                    null,
+                    0,
+                    IntArray(0),
+                    dur,
+                    vidW,
+                    vidH,
+                    true, // supportsStreaming = true
+                    formattedCaption,
+                    false,
+                    null,
+                    false
+                )
+            }
+            else -> {
+                TdApi.InputMessageDocument(
+                    inputFile,
+                    inputThumbnail,
+                    false, // disableContentTypeDetection
+                    formattedCaption
+                )
+            }
+        }
 
         val topic = if (messageThreadId != null && messageThreadId > 0) {
             TdApi.MessageTopicForum(messageThreadId.toInt())
@@ -135,11 +212,7 @@ open class TdlibUploadEngine @Inject constructor(
                     }
                     is TdApi.UpdateMessageSendSucceeded -> {
                         if (tempMsgId != 0L && (update.oldMessageId == tempMsgId || update.message.id == tempMsgId)) {
-                            val doc = update.message.content as? TdApi.MessageDocument
-                            val remoteFile = doc?.document?.document?.remote
-                            val remoteId = remoteFile?.id ?: ""
-                            val uniqueId = remoteFile?.uniqueId
-                            val size = doc?.document?.document?.size ?: file.length()
+                            val (remoteId, uniqueId, size) = extractFileInfo(update.message.content, file.length())
 
                             StructuredLogger.i(
                                 "TdlibUploadEngine",
@@ -170,20 +243,16 @@ open class TdlibUploadEngine @Inject constructor(
         }
 
         try {
-            StructuredLogger.i("TdlibUploadEngine", "Sending document to chatId=$chatId, topicId=$messageThreadId, file=$filePath")
+            StructuredLogger.i("TdlibUploadEngine", "Sending media to chatId=$chatId, topicId=$messageThreadId, file=$filePath, asPhoto=$asPhoto")
             when (val sendResult = clientManager.executeSuspend(sendQuery)) {
                 is AppResult.Success -> {
                     val message = sendResult.data
                     tempMsgId = message.id
-                    val doc = message.content as? TdApi.MessageDocument
-                    targetFileId = doc?.document?.document?.id ?: -1
+                    targetFileId = extractTargetFileId(message.content)
 
                     // If message is already finished sending immediately
                     if (message.sendingState == null) {
-                        val remoteFile = doc?.document?.document?.remote
-                        val remoteId = remoteFile?.id ?: ""
-                        val uniqueId = remoteFile?.uniqueId
-                        val size = doc?.document?.document?.size ?: file.length()
+                        val (remoteId, uniqueId, size) = extractFileInfo(message.content, file.length())
 
                         uploadDeferred.complete(
                             AppResult.Success(
@@ -221,6 +290,70 @@ open class TdlibUploadEngine @Inject constructor(
             } catch (e: Exception) {
                 StructuredLogger.w("TdlibUploadEngine", "Failed to clean up temporary thumbnail: ${e.message}")
             }
+        }
+    }
+
+    protected open fun getImageDimensions(file: File): Pair<Int, Int> {
+        return try {
+            val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            android.graphics.BitmapFactory.decodeFile(file.absolutePath, bounds)
+            val w = if (bounds.outWidth > 0) bounds.outWidth else 0
+            val h = if (bounds.outHeight > 0) bounds.outHeight else 0
+            Pair(w, h)
+        } catch (e: Exception) {
+            StructuredLogger.w("TdlibUploadEngine", "Failed to decode image dimensions: ${e.message}")
+            Pair(0, 0)
+        }
+    }
+
+    protected open fun getVideoMetadata(file: File): Triple<Int, Int, Int> {
+        val retriever = android.media.MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(file.absolutePath)
+            val durationMs = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+            val durationSec = (durationMs / 1000).toInt()
+            var width = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
+            var height = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
+            val rotation = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
+            if (rotation == 90 || rotation == 270) {
+                val tmp = width
+                width = height
+                height = tmp
+            }
+            Triple(durationSec, width, height)
+        } catch (e: Exception) {
+            StructuredLogger.w("TdlibUploadEngine", "Failed to extract video metadata: ${e.message}")
+            Triple(0, 0, 0)
+        } finally {
+            try { retriever.release() } catch (_: Exception) {}
+        }
+    }
+
+    protected open fun extractTargetFileId(content: TdApi.MessageContent?): Int {
+        return when (content) {
+            is TdApi.MessageDocument -> content.document?.document?.id ?: -1
+            is TdApi.MessagePhoto -> content.photo?.sizes?.lastOrNull()?.photo?.id ?: -1
+            is TdApi.MessageVideo -> content.video?.video?.id ?: -1
+            else -> -1
+        }
+    }
+
+    protected open fun extractFileInfo(content: TdApi.MessageContent?, fallbackSize: Long): Triple<String, String?, Long> {
+        return when (content) {
+            is TdApi.MessageDocument -> {
+                val remote = content.document?.document?.remote
+                Triple(remote?.id ?: "", remote?.uniqueId, content.document?.document?.size ?: fallbackSize)
+            }
+            is TdApi.MessagePhoto -> {
+                val largest = content.photo?.sizes?.lastOrNull()?.photo
+                val remote = largest?.remote
+                Triple(remote?.id ?: "", remote?.uniqueId, largest?.size ?: fallbackSize)
+            }
+            is TdApi.MessageVideo -> {
+                val remote = content.video?.video?.remote
+                Triple(remote?.id ?: "", remote?.uniqueId, content.video?.video?.size ?: fallbackSize)
+            }
+            else -> Triple("", null, fallbackSize)
         }
     }
 

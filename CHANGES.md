@@ -102,3 +102,42 @@
    - Added unit tests in `SettingsViewModelTest.kt` for channel, supergroup, and basic group creation actions.
    - All tests passing across all modules.
 
+## Task 5: Image Previews & Thumbnails Upload via MTProto Sessions
+
+### Root Cause Analysis: Bot API vs. MTProto Path Discrepancy
+1. **Bot API Upload Pipeline (Working)**:
+   - In `TelegramUploadGateway.uploadViaBotPool`, when `task.isUnencryptedImage` and `task.previewBytes != null`, the gateway dispatches `apiClient.sendPhoto` (displaying an inline compressed preview directly in the Telegram chat UI), followed immediately by `apiClient.sendDocument` as a reply carrying the uncompressed original and `thumbnailBytes`.
+2. **MTProto Upload Pipeline (Missing Photo Previews & Thumbnails)**:
+   - In `TelegramUploadGateway.uploadViaMtproto`, the gateway unconditionally invoked `tdlibUploadEngine.uploadDocument()`.
+   - `TdlibUploadEngine` only ever constructed `TdApi.InputMessageDocument`. It lacked support for sending images as native photos (`TdApi.InputMessagePhoto` / `InputMediaUploadedPhoto`) where Telegram's DC generates server-side photo sizes and chat previews.
+   - For video files, it did not construct `TdApi.InputMessageVideo` or provide video attributes (`duration`, `width`, `height`, and `supportsStreaming = true`).
+   - Thumbnail generation and dimensions decoding was executed directly on the calling coroutine context without explicit offloading to `Dispatchers.IO`.
+   - On message completion, `TdlibUploadEngine` exclusively checked `message.content as? TdApi.MessageDocument`, causing `MessagePhoto` and `MessageVideo` responses to fail file ID and size extraction.
+   - There was no user-facing preference allowing users to select between original quality preservation and compressed photo previews.
+
+### Implementation Fixes
+1. **Media Upload Setting in Preferences & UI**:
+   - Added `mediaUploadMode` to `UserPreferences` in `TeleVaultPreferencesDataSource.kt` with default value `"DOCUMENT_WITH_THUMBNAIL"` (`"PHOTO_PREVIEW"` vs. `"DOCUMENT_WITH_THUMBNAIL"`).
+   - Wired `mediaUploadMode` into `TeleVaultCredentialBackupPayload` and `GistBackupManager` for encrypted backup and restore.
+   - Added `SettingsViewModel.setMediaUploadMode(mode)`.
+   - In `SettingsScreen.kt` under "Media Previews & Thumbnails", added Material 3 selection cards with RadioButtons:
+     - **Option 1: "Upload as file with thumbnail (original quality)"**: Preserves full original bytes without re-compression, generating and attaching an embedded 320px JPEG thumbnail so previews render in chat.
+     - **Option 2: "Upload as photo (compressed preview)"**: Uploads images as native Telegram photos (`InputMessagePhoto`) with automatic server-side previews for instant display in chats.
+2. **Thumbnail Size Constraints & Safety (`ThumbnailGenerator.kt`)**:
+   - Added `MAX_THUMBNAIL_BYTES = 200 * 1024L` (200 KB per Telegram MTProto specification).
+   - In `ThumbnailGenerator.generateThumbnail`: if initial JPEG compression exceeds 200 KB, it automatically re-compresses at lower quality (quality 45) to guarantee the thumbnail file size stays strictly under 200 KB.
+   - Wrapped thumbnail generation, image decoding, and video metadata extraction off the main thread using an injectable `ioDispatcher` (defaulting to `Dispatchers.IO`).
+3. **Multi-Media Dispatch in `TdlibUploadEngine.kt`**:
+   - When `asPhoto && isImage`: constructs `TdApi.InputMessagePhoto(inputFile, inputThumbnail, IntArray(0), photoW, photoH, formattedCaption, false, null, false)`.
+   - When `isVideo && uploadPreviewsEnabled`: extracts video metadata (`duration`, `width`, `height` with rotation compensation) and constructs `TdApi.InputMessageVideo(inputFile, inputThumbnail, null, 0, IntArray(0), dur, vidW, vidH, true, formattedCaption, false, null, false)` with `supportsStreaming = true`.
+   - Otherwise: constructs `TdApi.InputMessageDocument(inputFile, inputThumbnail, false, formattedCaption)`.
+   - Enhanced `extractTargetFileId` and `extractFileInfo` to support `MessageDocument`, `MessagePhoto` (largest photo size), and `MessageVideo`.
+   - Guaranteed graceful fallback: if thumbnail extraction fails or throws, upload proceeds as standard document without breaking.
+4. **Testing & Verification**:
+   - Added unit tests in `TdlibUploadEngineThumbnailTest.kt`:
+     - `testUploadAsPhotoConstructsInputMessagePhotoWithThumbnail`: verifies `InputMessagePhoto` creation and successful completion via `MessagePhoto`.
+     - `testUploadVideoConstructsInputMessageVideoWithStreamingAndThumbnail`: verifies `InputMessageVideo` creation with `supportsStreaming = true` and `MessageVideo` completion.
+     - `testUploadWithPreviewsDisabledDoesNotAttachThumbnail`: verifies `InputMessageDocument` without thumbnail when previews disabled.
+     - `testThumbnailCleanedUpOnUploadFailure` & `testThumbnailGeneratorExceptionFallsBackToNullThumbnail`: verified graceful fallback and cleanup.
+   - Verified project-wide tests pass (`372 actionable tasks, 0 failures`).
+

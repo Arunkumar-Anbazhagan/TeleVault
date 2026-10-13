@@ -54,7 +54,7 @@ class TelegramUploadGateway @Inject constructor(
 
         return if (activeMode.equals("USER_ACCOUNT", ignoreCase = true) || activeMode.equals("MTPROTO_USER", ignoreCase = true)) {
             ensureReady()
-            uploadViaMtproto(task, prefs.mtprotoTargetChatId, prefs.backupTopicId, onProgress)
+            uploadViaMtproto(task, prefs.mtprotoTargetChatId, prefs.backupTopicId, prefs, onProgress)
         } else {
             uploadViaBotPool(task, prefs.supergroupChatId, onProgress)
         }
@@ -64,6 +64,7 @@ class TelegramUploadGateway @Inject constructor(
         task: UploadItem,
         preferredChatId: Long,
         preferredTopicId: Long,
+        prefs: com.televault.core.data.datastore.UserPreferences,
         onProgress: ((uploadedBytes: Long, totalBytes: Long) -> Unit)?
     ): AppResult<UploadedItemResult> {
         val targetChatId = when {
@@ -116,8 +117,13 @@ class TelegramUploadGateway @Inject constructor(
             tempThumbFile.absolutePath
         } else null
 
+        val isImage = task.isUnencryptedImage || task.mimeType.startsWith("image/", ignoreCase = true)
+        val shouldUploadAsPhoto = isImage &&
+                prefs.uploadPreviewsEnabled &&
+                prefs.mediaUploadMode.equals("PHOTO_PREVIEW", ignoreCase = true)
+
         try {
-            StructuredLogger.i("TelegramUploadGateway", "Routing upload to MTProto engine (Chat: $targetChatId, Thread: $targetThreadId)")
+            StructuredLogger.i("TelegramUploadGateway", "Routing upload to MTProto engine (Chat: $targetChatId, Thread: $targetThreadId, asPhoto: $shouldUploadAsPhoto)")
             when (val result = tdlibUploadEngine.uploadDocument(
                 chatId = targetChatId,
                 messageThreadId = targetThreadId,
@@ -126,6 +132,8 @@ class TelegramUploadGateway @Inject constructor(
                 mimeType = task.mimeType,
                 caption = task.caption,
                 thumbnailPath = thumbPath,
+                asPhoto = shouldUploadAsPhoto,
+                uploadPreviewsEnabled = prefs.uploadPreviewsEnabled,
                 onProgress = onProgress
             )) {
                 is AppResult.Success -> {

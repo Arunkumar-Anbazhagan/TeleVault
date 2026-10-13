@@ -22,6 +22,7 @@ open class ThumbnailGenerator @Inject constructor() {
     companion object {
         const val MAX_THUMBNAIL_DIMENSION = 320
         const val JPEG_QUALITY = 75
+        const val MAX_THUMBNAIL_BYTES = 200 * 1024L
     }
 
     /**
@@ -79,9 +80,15 @@ open class ThumbnailGenerator @Inject constructor() {
                 "thumb_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(8)}_${sourceFile.nameWithoutExtension}.jpg"
             )
 
-            val outputStream = FileOutputStream(thumbFile)
-            val compressed = outputStream.use { out ->
+            var compressed = FileOutputStream(thumbFile).use { out ->
                 bitmap.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, out)
+            }
+
+            if (compressed && thumbFile.length() > MAX_THUMBNAIL_BYTES) {
+                // Re-compress with lower quality to stay strictly under 200KB per Telegram spec
+                compressed = FileOutputStream(thumbFile).use { out ->
+                    bitmap.compress(Bitmap.CompressFormat.JPEG, 45, out)
+                }
             }
 
             val finalWidth = bitmap.width

@@ -371,6 +371,12 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
+    fun setMediaUploadMode(mode: String) {
+        viewModelScope.launch {
+            preferencesDataSource.setMediaUploadMode(mode)
+        }
+    }
+
     fun dismissChannelActionStatus() {
         _channelActionStatus.value = null
     }

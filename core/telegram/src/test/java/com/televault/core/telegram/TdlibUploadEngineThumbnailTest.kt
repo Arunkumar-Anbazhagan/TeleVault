@@ -56,13 +56,24 @@ class TdlibUploadEngineThumbnailTest {
                             expectedSize = 2048L
                             remote = TdApi.RemoteFile("remote_temp", "unique_temp", true, false, 0L)
                         }
-                        val doc = TdApi.Document().apply {
-                            document = file
+                        val content: TdApi.MessageContent = when (lastSendMessage?.inputMessageContent) {
+                            is TdApi.InputMessagePhoto -> {
+                                val size = TdApi.PhotoSize("x", file, 800, 600, intArrayOf())
+                                TdApi.MessagePhoto(TdApi.Photo(false, null, arrayOf(size)), null, false, false, false)
+                            }
+                            is TdApi.InputMessageVideo -> {
+                                val vid = TdApi.Video(10, 1280, 720, "video.mp4", "video/mp4", false, true, null, null, file)
+                                TdApi.MessageVideo(vid, emptyArray(), emptyArray(), null, 0, null, false, false, false)
+                            }
+                            else -> {
+                                val doc = TdApi.Document().apply { document = file }
+                                TdApi.MessageDocument(doc, null)
+                            }
                         }
                         val msg = TdApi.Message().apply {
                             id = 3001L
                             chatId = 12345L
-                            content = TdApi.MessageDocument(doc, null)
+                            this.content = content
                             sendingState = TdApi.MessageSendingStatePending(1)
                         }
                         @Suppress("UNCHECKED_CAST")
@@ -75,6 +86,15 @@ class TdlibUploadEngineThumbnailTest {
                 }
             }
         }
+    }
+
+    private fun createUploadEngine(generator: ThumbnailGenerator = ThumbnailGenerator()): TdlibUploadEngine {
+        return TdlibUploadEngine(
+            clientManager = mockClientManager,
+            context = null,
+            thumbnailGenerator = generator,
+            ioDispatcher = kotlinx.coroutines.Dispatchers.Unconfined
+        )
     }
 
     @Test
@@ -93,11 +113,7 @@ class TdlibUploadEngineThumbnailTest {
             }
         }
 
-        val uploadEngine = TdlibUploadEngine(
-            clientManager = mockClientManager,
-            context = null,
-            thumbnailGenerator = mockGenerator
-        )
+        val uploadEngine = createUploadEngine(mockGenerator)
 
         val uploadJob = launch {
             val result = uploadEngine.uploadDocument(
@@ -159,11 +175,7 @@ class TdlibUploadEngineThumbnailTest {
             }
         }
 
-        val uploadEngine = TdlibUploadEngine(
-            clientManager = mockClientManager,
-            context = null,
-            thumbnailGenerator = mockGenerator
-        )
+        val uploadEngine = createUploadEngine(mockGenerator)
 
         val uploadJob = launch {
             val result = uploadEngine.uploadDocument(
@@ -204,11 +216,7 @@ class TdlibUploadEngineThumbnailTest {
             }
         }
 
-        val uploadEngine = TdlibUploadEngine(
-            clientManager = mockClientManager,
-            context = null,
-            thumbnailGenerator = mockGenerator
-        )
+        val uploadEngine = createUploadEngine(mockGenerator)
 
         val uploadJob = launch {
             uploadEngine.uploadDocument(
@@ -255,11 +263,7 @@ class TdlibUploadEngineThumbnailTest {
             }
         }
 
-        val uploadEngine = TdlibUploadEngine(
-            clientManager = mockClientManager,
-            context = null,
-            thumbnailGenerator = failingGenerator
-        )
+        val uploadEngine = createUploadEngine(failingGenerator)
 
         val uploadJob = launch {
             val result = uploadEngine.uploadDocument(
@@ -286,6 +290,179 @@ class TdlibUploadEngineThumbnailTest {
         }
         val finalMsg = TdApi.Message().apply {
             id = 4003L
+            chatId = 12345L
+            content = TdApi.MessageDocument(TdApi.Document().apply { document = finalFile }, null)
+            sendingState = null
+        }
+        mockUpdatesFlow.emit(TdApi.UpdateMessageSendSucceeded(finalMsg, 3001L))
+        testScheduler.runCurrent()
+        uploadJob.join()
+    }
+
+    @Test
+    fun testUploadAsPhotoConstructsInputMessagePhotoWithThumbnail() = runTest {
+        val photoFile = tempFolder.newFile("photo_to_send.jpg").apply {
+            writeBytes(ByteArray(1500) { 5 })
+        }
+        val thumbFile = tempFolder.newFile("photo_thumb.jpg").apply {
+            writeText("photo thumb data")
+        }
+
+        val mockGenerator = object : ThumbnailGenerator() {
+            override fun generateThumbnail(sourceFile: File, mimeType: String, cacheDir: File): ThumbnailResult? {
+                return ThumbnailResult(thumbFile, 320, 240)
+            }
+        }
+
+        val uploadEngine = createUploadEngine(mockGenerator)
+
+        val uploadJob = launch {
+            val result = uploadEngine.uploadDocument(
+                chatId = 12345L,
+                filePath = photoFile.absolutePath,
+                fileName = "photo_to_send.jpg",
+                mimeType = "image/jpeg",
+                asPhoto = true,
+                uploadPreviewsEnabled = true
+            )
+            assertTrue(result is AppResult.Success)
+            val data = (result as AppResult.Success).data
+            assertEquals("remote_photo_id", data.remoteFileId)
+        }
+
+        testScheduler.runCurrent()
+
+        // Verify InputMessagePhoto was sent
+        assertNotNull(lastSendMessage)
+        val photoContent = lastSendMessage?.inputMessageContent as? TdApi.InputMessagePhoto
+        assertNotNull("Should construct InputMessagePhoto when asPhoto=true", photoContent)
+        val inputThumbnail = photoContent?.thumbnail
+        assertNotNull("Thumbnail should be attached to InputMessagePhoto", inputThumbnail)
+        assertEquals(320, inputThumbnail?.width)
+        assertEquals(240, inputThumbnail?.height)
+
+        // Complete upload
+        val finalFile = TdApi.File().apply {
+            id = 789
+            size = 1500L
+            remote = TdApi.RemoteFile("remote_photo_id", "unique_photo_id", false, true, 1500L)
+        }
+        val photoSize = TdApi.PhotoSize("x", finalFile, 800, 600, intArrayOf())
+        val finalMsg = TdApi.Message().apply {
+            id = 5001L
+            chatId = 12345L
+            content = TdApi.MessagePhoto(TdApi.Photo(false, null, arrayOf(photoSize)), null, false, false, false)
+            sendingState = null
+        }
+        mockUpdatesFlow.emit(TdApi.UpdateMessageSendSucceeded(finalMsg, 3001L))
+        testScheduler.runCurrent()
+        uploadJob.join()
+
+        assertFalse("Thumbnail should be cleaned up", thumbFile.exists())
+    }
+
+    @Test
+    fun testUploadVideoConstructsInputMessageVideoWithStreamingAndThumbnail() = runTest {
+        val videoFile = tempFolder.newFile("sample_video.mp4").apply {
+            writeBytes(ByteArray(2048) { 6 })
+        }
+        val thumbFile = tempFolder.newFile("video_thumb.jpg").apply {
+            writeText("video thumb data")
+        }
+
+        val mockGenerator = object : ThumbnailGenerator() {
+            override fun generateThumbnail(sourceFile: File, mimeType: String, cacheDir: File): ThumbnailResult? {
+                return ThumbnailResult(thumbFile, 320, 180)
+            }
+        }
+
+        val uploadEngine = createUploadEngine(mockGenerator)
+
+        val uploadJob = launch {
+            val result = uploadEngine.uploadDocument(
+                chatId = 12345L,
+                filePath = videoFile.absolutePath,
+                fileName = "sample_video.mp4",
+                mimeType = "video/mp4",
+                asPhoto = false,
+                uploadPreviewsEnabled = true
+            )
+            assertTrue(result is AppResult.Success)
+        }
+
+        testScheduler.runCurrent()
+
+        // Verify InputMessageVideo was sent
+        assertNotNull(lastSendMessage)
+        val videoContent = lastSendMessage?.inputMessageContent as? TdApi.InputMessageVideo
+        assertNotNull("Should construct InputMessageVideo for video file with previews enabled", videoContent)
+        assertTrue("supportsStreaming should be true for videos", videoContent?.supportsStreaming == true)
+        val inputThumbnail = videoContent?.thumbnail
+        assertNotNull("Thumbnail should be attached to InputMessageVideo", inputThumbnail)
+
+        // Complete upload
+        val finalFile = TdApi.File().apply {
+            id = 789
+            size = 2048L
+            remote = TdApi.RemoteFile("remote_vid_id", "unique_vid_id", false, true, 2048L)
+        }
+        val vid = TdApi.Video(10, 1280, 720, "sample_video.mp4", "video/mp4", false, true, null, null, finalFile)
+        val finalMsg = TdApi.Message().apply {
+            id = 5002L
+            chatId = 12345L
+            content = TdApi.MessageVideo(vid, emptyArray(), emptyArray(), null, 0, null, false, false, false)
+            sendingState = null
+        }
+        mockUpdatesFlow.emit(TdApi.UpdateMessageSendSucceeded(finalMsg, 3001L))
+        testScheduler.runCurrent()
+        uploadJob.join()
+
+        assertFalse("Thumbnail should be cleaned up", thumbFile.exists())
+    }
+
+    @Test
+    fun testUploadWithPreviewsDisabledDoesNotAttachThumbnail() = runTest {
+        val imageFile = tempFolder.newFile("no_preview.jpg").apply {
+            writeBytes(ByteArray(1024) { 7 })
+        }
+        val thumbFile = tempFolder.newFile("unused_thumb.jpg").apply {
+            writeText("unused thumb")
+        }
+
+        val mockGenerator = object : ThumbnailGenerator() {
+            override fun generateThumbnail(sourceFile: File, mimeType: String, cacheDir: File): ThumbnailResult? {
+                return ThumbnailResult(thumbFile, 320, 240)
+            }
+        }
+
+        val uploadEngine = createUploadEngine(mockGenerator)
+
+        val uploadJob = launch {
+            uploadEngine.uploadDocument(
+                chatId = 12345L,
+                filePath = imageFile.absolutePath,
+                fileName = "no_preview.jpg",
+                mimeType = "image/jpeg",
+                asPhoto = false,
+                uploadPreviewsEnabled = false
+            )
+        }
+
+        testScheduler.runCurrent()
+
+        assertNotNull(lastSendMessage)
+        val docContent = lastSendMessage?.inputMessageContent as? TdApi.InputMessageDocument
+        assertNotNull(docContent)
+        assertNull("Thumbnail should be null when uploadPreviewsEnabled=false", docContent?.thumbnail)
+
+        // Clean up
+        val finalFile = TdApi.File().apply {
+            id = 789
+            size = 1024L
+            remote = TdApi.RemoteFile("remote_id", "unique_id", false, true, 1024L)
+        }
+        val finalMsg = TdApi.Message().apply {
+            id = 5003L
             chatId = 12345L
             content = TdApi.MessageDocument(TdApi.Document().apply { document = finalFile }, null)
             sendingState = null
