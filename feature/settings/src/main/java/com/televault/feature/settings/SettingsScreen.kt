@@ -240,48 +240,272 @@ fun SettingsScreen(
                         )
                     } else {
                         // User Account (MTProto / TDLib) Section
-                        when (val authState = uiState.tdLibAuthState) {
-                            is TdLibAuthState.Authenticated -> {
-                                Card(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                        val authState = uiState.tdLibAuthState
+                        if (authState is TdLibAuthState.Authenticated) {
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Row(
-                                        modifier = Modifier.padding(12.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Icon(Icons.Default.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(28.dp))
-                                        Spacer(modifier = Modifier.width(10.dp))
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = "${authState.firstName} ${authState.lastName}".trim().ifEmpty { "Connected User" },
-                                                style = MaterialTheme.typography.titleMedium,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                            if (!authState.username.isNullOrBlank()) {
-                                                Text("@${authState.username}", style = MaterialTheme.typography.bodySmall)
+                                    Icon(Icons.Default.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(28.dp))
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "${authState.firstName} ${authState.lastName}".trim().ifEmpty { "Connected User" },
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        if (!authState.username.isNullOrBlank()) {
+                                            Text("@${authState.username}", style = MaterialTheme.typography.bodySmall)
+                                        }
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            if (authState.isPremium) {
+                                                Icon(Icons.Default.Star, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary, modifier = Modifier.size(12.dp))
+                                                Spacer(modifier = Modifier.width(4.dp))
+                                                Text("Telegram Premium · 4 GB File Limit", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                                            } else {
+                                                Text("Standard Account · 2 GB File Limit", style = MaterialTheme.typography.labelSmall)
                                             }
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                if (authState.isPremium) {
-                                                    Icon(Icons.Default.Star, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary, modifier = Modifier.size(12.dp))
-                                                    Spacer(modifier = Modifier.width(4.dp))
-                                                    Text("Telegram Premium · 4 GB File Limit", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
-                                                } else {
-                                                    Text("Standard Account · 2 GB File Limit", style = MaterialTheme.typography.labelSmall)
+                                        }
+                                    }
+                                    OutlinedButton(onClick = viewModel::logOutTdLib) {
+                                        Text("Log Out")
+                                    }
+                                }
+                            }
+                        } else if (uiState.isSessionConnecting) {
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(12.dp),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.5.dp)
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            "Connecting to MTProto session...",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            "API ID: ${prefs.telegramApiId} · Connecting to Telegram Data Centers",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    OutlinedButton(onClick = viewModel::logOutTdLib) {
+                                        Text("Reset")
+                                    }
+                                }
+                            }
+                        } else if (uiState.hasConfiguredSession && (authState is TdLibAuthState.AwaitingPhoneNumber || authState is TdLibAuthState.AwaitingCode || authState is TdLibAuthState.AwaitingPassword || authState is TdLibAuthState.Error)) {
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(12.dp),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                            ) {
+                                Column(modifier = Modifier.padding(12.dp)) {
+                                    Text(
+                                        "Complete MTProto Verification",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Spacer(modifier = Modifier.height(8.dp))
+
+                                    when (authState) {
+                                        is TdLibAuthState.AwaitingPhoneNumber -> {
+                                            OutlinedTextField(
+                                                value = tdPhone,
+                                                onValueChange = { tdPhone = it },
+                                                label = { Text("Phone Number (+123...)") },
+                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                                                modifier = Modifier.fillMaxWidth(),
+                                                singleLine = true
+                                            )
+                                            Spacer(modifier = Modifier.height(6.dp))
+                                            Button(
+                                                onClick = { viewModel.sendTdLibPhoneNumber(tdPhone) },
+                                                modifier = Modifier.fillMaxWidth(),
+                                                enabled = !uiState.isTdLibBusy && tdPhone.isNotBlank()
+                                            ) {
+                                                Text("Send Verification Code")
+                                            }
+                                        }
+                                        is TdLibAuthState.AwaitingCode -> {
+                                            OutlinedTextField(
+                                                value = tdCode,
+                                                onValueChange = { tdCode = it },
+                                                label = { Text("Verification Code") },
+                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                                modifier = Modifier.fillMaxWidth(),
+                                                singleLine = true
+                                            )
+                                            Spacer(modifier = Modifier.height(6.dp))
+                                            Button(
+                                                onClick = { viewModel.sendTdLibCode(tdCode) },
+                                                modifier = Modifier.fillMaxWidth(),
+                                                enabled = !uiState.isTdLibBusy && tdCode.isNotBlank()
+                                            ) {
+                                                Text("Submit Code")
+                                            }
+                                        }
+                                        is TdLibAuthState.AwaitingPassword -> {
+                                            OutlinedTextField(
+                                                value = tdPassword,
+                                                onValueChange = { tdPassword = it },
+                                                label = { Text("2FA Password") },
+                                                visualTransformation = PasswordVisualTransformation(),
+                                                modifier = Modifier.fillMaxWidth(),
+                                                singleLine = true
+                                            )
+                                            Spacer(modifier = Modifier.height(6.dp))
+                                            Button(
+                                                onClick = { viewModel.sendTdLibPassword(tdPassword) },
+                                                modifier = Modifier.fillMaxWidth(),
+                                                enabled = !uiState.isTdLibBusy && tdPassword.isNotBlank()
+                                            ) {
+                                                Text("Unlock Account")
+                                            }
+                                        }
+                                        is TdLibAuthState.Error -> {
+                                            Text(
+                                                text = "Connection Error: ${authState.message}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.error
+                                            )
+                                            Spacer(modifier = Modifier.height(8.dp))
+                                            Row(modifier = Modifier.fillMaxWidth()) {
+                                                Button(
+                                                    onClick = viewModel::retryConnectSession,
+                                                    modifier = Modifier.weight(1f)
+                                                ) {
+                                                    Text("Retry")
+                                                }
+                                                Spacer(modifier = Modifier.width(8.dp))
+                                                OutlinedButton(
+                                                    onClick = viewModel::logOutTdLib,
+                                                    modifier = Modifier.weight(1f)
+                                                ) {
+                                                    Text("Reset")
                                                 }
                                             }
                                         }
-                                        OutlinedButton(onClick = viewModel::logOutTdLib) {
-                                            Text("Log Out")
-                                        }
+                                        else -> Unit
                                     }
                                 }
+                            }
+                        } else {
+                            OutlinedTextField(
+                                value = tdApiIdStr,
+                                onValueChange = { tdApiIdStr = it },
+                                label = { Text("Telegram API ID") },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                modifier = Modifier.fillMaxWidth(),
+                                singleLine = true
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            OutlinedTextField(
+                                value = tdApiHash,
+                                onValueChange = { tdApiHash = it },
+                                label = { Text("Telegram API Hash") },
+                                modifier = Modifier.fillMaxWidth(),
+                                singleLine = true
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
 
-                                Spacer(modifier = Modifier.height(12.dp))
+                            OutlinedButton(
+                                onClick = {
+                                    viewModel.startTdLibAuth(tdApiIdStr.toIntOrNull() ?: 0, tdApiHash.trim())
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                enabled = !uiState.isTdLibBusy && tdApiIdStr.isNotBlank() && tdApiHash.isNotBlank()
+                            ) {
+                                Text("Connect MTProto Session")
+                            }
 
-                                Spacer(modifier = Modifier.height(14.dp))
+                            Spacer(modifier = Modifier.height(8.dp))
 
-                                // Dedicated MTProto Storage Destination Section
+                            when (authState) {
+                                is TdLibAuthState.AwaitingPhoneNumber -> {
+                                    OutlinedTextField(
+                                        value = tdPhone,
+                                        onValueChange = { tdPhone = it },
+                                        label = { Text("Phone Number (+123...)") },
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                                        modifier = Modifier.fillMaxWidth(),
+                                        singleLine = true
+                                    )
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Button(
+                                        onClick = { viewModel.sendTdLibPhoneNumber(tdPhone) },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        enabled = !uiState.isTdLibBusy && tdPhone.isNotBlank()
+                                    ) {
+                                        Text("Send Verification Code")
+                                    }
+                                }
+                                is TdLibAuthState.AwaitingCode -> {
+                                    OutlinedTextField(
+                                        value = tdCode,
+                                        onValueChange = { tdCode = it },
+                                        label = { Text("Verification Code") },
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                        modifier = Modifier.fillMaxWidth(),
+                                        singleLine = true
+                                    )
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Button(
+                                        onClick = { viewModel.sendTdLibCode(tdCode) },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        enabled = !uiState.isTdLibBusy && tdCode.isNotBlank()
+                                    ) {
+                                        Text("Submit Code")
+                                    }
+                                }
+                                is TdLibAuthState.AwaitingPassword -> {
+                                    OutlinedTextField(
+                                        value = tdPassword,
+                                        onValueChange = { tdPassword = it },
+                                        label = { Text("2FA Password") },
+                                        visualTransformation = PasswordVisualTransformation(),
+                                        modifier = Modifier.fillMaxWidth(),
+                                        singleLine = true
+                                    )
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Button(
+                                        onClick = { viewModel.sendTdLibPassword(tdPassword) },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        enabled = !uiState.isTdLibBusy && tdPassword.isNotBlank()
+                                    ) {
+                                        Text("Unlock Account")
+                                    }
+                                }
+                                else -> Unit
+                            }
+
+                            if (uiState.tdLibError != null) {
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = uiState.tdLibError!!,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            }
+                        }
+
+                        if (uiState.hasConfiguredSession || authState is TdLibAuthState.Authenticated) {
+                            Spacer(modifier = Modifier.height(14.dp))
+
+                            // Dedicated MTProto Storage Destination Section
+
                                 Text(
                                     "MTProto Storage Destination",
                                     style = MaterialTheme.typography.titleMedium,
@@ -339,9 +563,9 @@ fun SettingsScreen(
                                         if (prefs.mtprotoTargetType != "SAVED_MESSAGES") {
                                             OutlinedButton(
                                                 onClick = viewModel::useSavedMessages,
-                                                enabled = !uiState.isTdLibBusy
+                                                enabled = !uiState.isTdLibBusy && uiState.tdLibAuthState is TdLibAuthState.Authenticated
                                             ) {
-                                                Text("Use")
+                                                Text(if (uiState.tdLibAuthState is TdLibAuthState.Authenticated) "Use" else "Connecting...")
                                             }
                                         }
                                     }
@@ -393,9 +617,9 @@ fun SettingsScreen(
                                         if (prefs.mtprotoTargetType != "CHANNEL") {
                                             OutlinedButton(
                                                 onClick = { viewModel.createTeleVaultCloudChannel() },
-                                                enabled = !uiState.isTdLibBusy
+                                                enabled = !uiState.isTdLibBusy && uiState.tdLibAuthState is TdLibAuthState.Authenticated
                                             ) {
-                                                Text("Connect")
+                                                Text(if (uiState.tdLibAuthState is TdLibAuthState.Authenticated) "Connect" else "Connecting...")
                                             }
                                         }
                                     }
@@ -447,9 +671,9 @@ fun SettingsScreen(
                                         if (prefs.mtprotoTargetType != "SUPERGROUP") {
                                             OutlinedButton(
                                                 onClick = { viewModel.createTeleVaultCloudSupergroup() },
-                                                enabled = !uiState.isTdLibBusy
+                                                enabled = !uiState.isTdLibBusy && uiState.tdLibAuthState is TdLibAuthState.Authenticated
                                             ) {
-                                                Text("Connect")
+                                                Text(if (uiState.tdLibAuthState is TdLibAuthState.Authenticated) "Connect" else "Connecting...")
                                             }
                                         }
                                     }
@@ -465,113 +689,11 @@ fun SettingsScreen(
                                     )
                                 }
                             }
-
-                            else -> {
-                                // Need to log in or configure
-                                OutlinedTextField(
-                                    value = tdApiIdStr,
-                                    onValueChange = { tdApiIdStr = it },
-                                    label = { Text("Telegram API ID") },
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                    modifier = Modifier.fillMaxWidth(),
-                                    singleLine = true
-                                )
-                                Spacer(modifier = Modifier.height(6.dp))
-                                OutlinedTextField(
-                                    value = tdApiHash,
-                                    onValueChange = { tdApiHash = it },
-                                    label = { Text("Telegram API Hash") },
-                                    modifier = Modifier.fillMaxWidth(),
-                                    singleLine = true
-                                )
-                                Spacer(modifier = Modifier.height(8.dp))
-
-                                OutlinedButton(
-                                    onClick = {
-                                        viewModel.startTdLibAuth(tdApiIdStr.toIntOrNull() ?: 0, tdApiHash.trim())
-                                    },
-                                    modifier = Modifier.fillMaxWidth(),
-                                    enabled = !uiState.isTdLibBusy && tdApiIdStr.isNotBlank() && tdApiHash.isNotBlank()
-                                ) {
-                                    Text("Connect MTProto Session")
-                                }
-
-                                Spacer(modifier = Modifier.height(8.dp))
-
-                                when (authState) {
-                                    is TdLibAuthState.AwaitingPhoneNumber -> {
-                                        OutlinedTextField(
-                                            value = tdPhone,
-                                            onValueChange = { tdPhone = it },
-                                            label = { Text("Phone Number (+123...)") },
-                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                                            modifier = Modifier.fillMaxWidth(),
-                                            singleLine = true
-                                        )
-                                        Spacer(modifier = Modifier.height(6.dp))
-                                        Button(
-                                            onClick = { viewModel.sendTdLibPhoneNumber(tdPhone) },
-                                            modifier = Modifier.fillMaxWidth(),
-                                            enabled = !uiState.isTdLibBusy && tdPhone.isNotBlank()
-                                        ) {
-                                            Text("Send Verification Code")
-                                        }
-                                    }
-
-                                    is TdLibAuthState.AwaitingCode -> {
-                                        OutlinedTextField(
-                                            value = tdCode,
-                                            onValueChange = { tdCode = it },
-                                            label = { Text("Verification Code") },
-                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                            modifier = Modifier.fillMaxWidth(),
-                                            singleLine = true
-                                        )
-                                        Spacer(modifier = Modifier.height(6.dp))
-                                        Button(
-                                            onClick = { viewModel.sendTdLibCode(tdCode) },
-                                            modifier = Modifier.fillMaxWidth(),
-                                            enabled = !uiState.isTdLibBusy && tdCode.isNotBlank()
-                                        ) {
-                                            Text("Submit Code")
-                                        }
-                                    }
-
-                                    is TdLibAuthState.AwaitingPassword -> {
-                                        OutlinedTextField(
-                                            value = tdPassword,
-                                            onValueChange = { tdPassword = it },
-                                            label = { Text("2FA Password") },
-                                            visualTransformation = PasswordVisualTransformation(),
-                                            modifier = Modifier.fillMaxWidth(),
-                                            singleLine = true
-                                        )
-                                        Spacer(modifier = Modifier.height(6.dp))
-                                        Button(
-                                            onClick = { viewModel.sendTdLibPassword(tdPassword) },
-                                            modifier = Modifier.fillMaxWidth(),
-                                            enabled = !uiState.isTdLibBusy && tdPassword.isNotBlank()
-                                        ) {
-                                            Text("Unlock Account")
-                                        }
-                                    }
-
-                                    else -> Unit
-                                }
-
-                                if (uiState.tdLibError != null) {
-                                    Spacer(modifier = Modifier.height(6.dp))
-                                    Text(
-                                        text = uiState.tdLibError!!,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.error
-                                    )
-                                }
-                            }
                         }
                     }
                 }
-            }
+
+
 
             Spacer(modifier = Modifier.height(20.dp))
 

@@ -38,3 +38,29 @@
 - **Orchestration & Verification**: `GistBackupManager.kt` coordinates end-to-end backup creation, passphrase-based restoration, tamper detection (AEAD authentication tag failure), and automatic TDLib session reconnection upon restore.
 - **UI & UX**: Added a GitHub Gist Cloud Backup card in `BackupsScreen.kt` with PAT entry, passphrase dialog, security risk warning disclosures, restore flows, and deletion confirmation.
 - **Unit Tests**: Added 6 tests in `GistEncryptionEngineTest.kt` (roundtrip, wrong password rejection, ciphertext tampering, salt corruption) and unit tests in `GitHubGistApiClientTest.kt`.
+
+## Task 3: MTProto Session Screen: Selection Controls Disappearing Bug Fix
+
+### Root Cause Analysis
+1. **Conditional Hierarchy Tying UI Controls to Ephemeral Memory State**:
+   - In `SettingsScreen.kt`, the MTProto storage destination selection controls ("Saved Messages", "TeleVault Cloud (Channel)", "TeleVault Cloud (Supergroup)") were strictly rendered inside a `when (val authState = uiState.tdLibAuthState) { is TdLibAuthState.Authenticated -> ... }` branch.
+   - On activity recreation, configuration changes (screen rotation), background-to-foreground transitions, or process death, `tdLibAuthState` in `SettingsViewModel` initialized at `TdLibAuthState.Uninitialized`.
+   - Because TDLib initializes asynchronously over multiple seconds (native TDLib client startup and auth state emission), the entire destination selection UI was removed from the composition hierarchy and replaced by the setup form ("Connect MTProto Session").
+2. **Missing Eager Auto-Connection Trigger**:
+   - `SettingsViewModel` did not trigger `tdLibClientManager.autoConnectIfConfigured()` on initialization. As a result, the session remained uninitialized indefinitely unless the user manually clicked "Connect MTProto Session".
+3. **Absence of Single Source of Truth for Session Availability**:
+   - The UI state did not distinguish between "session credentials configured in persistent storage" versus "ephemeral TDLib socket connection state".
+
+### Implementation Fixes
+1. **Single Source of Truth (`SettingsUiState`)**:
+   - Added `hasConfiguredSession` (derived from persisted `telegramApiId > 0 && telegramApiHash.isNotBlank()`) and `isSessionConnecting` (`hasConfiguredSession && tdLibAuthState !is Authenticated && tdLibAuthState !is Error`).
+2. **Eager Session Connection & Automatic Destination Defaulting**:
+   - In `SettingsViewModel.init`, injected `TdLibClientManager` and eagerly called `tdLibClientManager.autoConnectIfConfigured()`.
+   - Added a reactive collector on `tdLibAuthManager.authState`: once reaching `Authenticated`, if `preferences.mtprotoTargetChatId == 0L`, automatically resolves "Saved Messages" chat ID via `channelResolver.getSavedMessagesChatId()` and stores it in persistent preferences.
+3. **Decoupled Persistent UI Controls with Skeleton Connecting State**:
+   - In `SettingsScreen.kt`, decoupled the destination selection card from `is TdLibAuthState.Authenticated`. It remains visible whenever `uiState.hasConfiguredSession || uiState.tdLibAuthState is TdLibAuthState.Authenticated`.
+   - Added a dedicated connecting skeleton state with spinner and "Reconnecting MTProto session..." banner during connection handshakes.
+   - Preserved destination selection card and action buttons across all connection lifecycle transitions.
+4. **Verification & Testing**:
+   - Added 4 unit tests in `SettingsViewModelTest.kt` verifying auto-connect on init, connecting state derivation, automatic Saved Messages chat ID resolution for 0L targets, target ID preservation, and logout teardown.
+   - Added verification checklist for rotation, background/foreground, process recreation, session logout, and network transitions.

@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import com.televault.core.telegram.tdlib.TdLibClientManager
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -33,7 +34,9 @@ data class SettingsUiState(
     val tdLibError: String? = null,
     val isTdLibBusy: Boolean = false,
     val channelActionStatus: String? = null,
-    val isBatteryOptimizationIgnored: Boolean = true
+    val isBatteryOptimizationIgnored: Boolean = true,
+    val hasConfiguredSession: Boolean = false,
+    val isSessionConnecting: Boolean = false
 )
 
 private data class DynamicSettingsState(
@@ -49,6 +52,7 @@ class SettingsViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
     private val preferencesDataSource: TeleVaultPreferencesDataSource,
     private val tdLibAuthManager: TdLibAuthManager,
+    private val tdLibClientManager: TdLibClientManager,
     private val channelResolver: TdlibChannelResolver
 ) : ViewModel() {
 
@@ -59,6 +63,30 @@ class SettingsViewModel @Inject constructor(
     private val _tdLibError = MutableStateFlow<String?>(null)
     private val _isTdLibBusy = MutableStateFlow(false)
     private val _channelActionStatus = MutableStateFlow<String?>(null)
+
+    init {
+        viewModelScope.launch {
+            tdLibClientManager.autoConnectIfConfigured()
+        }
+
+        viewModelScope.launch {
+            tdLibAuthManager.authState.collect { auth ->
+                if (auth is TdLibAuthState.Authenticated) {
+                    val currentPrefs = preferencesDataSource.currentPreferences
+                    if (currentPrefs.mtprotoTargetChatId == 0L) {
+                        when (val res = channelResolver.getSavedMessagesChatId()) {
+                            is AppResult.Success -> {
+                                preferencesDataSource.setMtprotoTargetChat(res.data, "Saved Messages")
+                                preferencesDataSource.setMtprotoTargetType("SAVED_MESSAGES")
+                                _channelActionStatus.value = "Storage destination restored to Saved Messages"
+                            }
+                            else -> Unit
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     private val dynamicStateFlow: StateFlow<DynamicSettingsState> = combine(
         combine(_exportedLogs, tdLibAuthManager.authState) { logs, auth -> Pair(logs, auth) },
@@ -100,6 +128,9 @@ class SettingsViewModel @Inject constructor(
             hideDeviceId = prefs.hideDeviceId
         )
 
+        val hasConfigured = prefs.telegramApiId != 0 && prefs.telegramApiHash.isNotBlank()
+        val isConnecting = hasConfigured && (dyn.authState is TdLibAuthState.Uninitialized || dyn.authState is TdLibAuthState.AwaitingParameters)
+
         SettingsUiState(
             preferences = prefs,
             liveCaptionPreview = preview,
@@ -108,9 +139,12 @@ class SettingsViewModel @Inject constructor(
             tdLibError = dyn.tdLibError,
             isTdLibBusy = dyn.isTdLibBusy,
             channelActionStatus = dyn.channelActionStatus,
-            isBatteryOptimizationIgnored = batteryIgnored
+            isBatteryOptimizationIgnored = batteryIgnored,
+            hasConfiguredSession = hasConfigured,
+            isSessionConnecting = isConnecting
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), SettingsUiState())
+
 
     // Dual-Engine & MTProto Actions
     fun setActiveConnectionMode(mode: String) {
@@ -197,9 +231,21 @@ class SettingsViewModel @Inject constructor(
         _isTdLibBusy.value = true
         viewModelScope.launch(Dispatchers.IO) {
             tdLibAuthManager.logOut()
+            preferencesDataSource.setTelegramApiCredentials(0, "")
+            preferencesDataSource.setMtprotoTargetChat(0L, "Saved Messages")
+            preferencesDataSource.setMtprotoTargetType("SAVED_MESSAGES")
+            _channelActionStatus.value = "MTProto session disconnected"
             _isTdLibBusy.value = false
         }
     }
+
+    fun retryConnectSession() {
+        val prefs = preferencesDataSource.currentPreferences
+        if (prefs.telegramApiId != 0 && prefs.telegramApiHash.isNotBlank()) {
+            startTdLibAuth(prefs.telegramApiId, prefs.telegramApiHash)
+        }
+    }
+
 
     fun useSavedMessages() {
         _isTdLibBusy.value = true

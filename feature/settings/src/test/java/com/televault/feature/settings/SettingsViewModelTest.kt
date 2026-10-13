@@ -1,0 +1,196 @@
+package com.televault.feature.settings
+
+import android.content.Context
+import com.televault.core.common.model.AppResult
+import com.televault.core.data.datastore.TeleVaultPreferencesDataSource
+import com.televault.core.data.datastore.UserPreferences
+import com.televault.core.telegram.tdlib.TdLibAuthManager
+import com.televault.core.telegram.tdlib.TdLibAuthState
+import com.televault.core.telegram.tdlib.TdLibClientManager
+import com.televault.core.telegram.tdlib.TdlibChannelResolver
+import io.mockk.coEvery
+import io.mockk.coVerify
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class SettingsViewModelTest {
+
+    private val testDispatcher = StandardTestDispatcher()
+    private val context: Context = mockk(relaxed = true)
+    private val preferencesDataSource: TeleVaultPreferencesDataSource = mockk(relaxed = true)
+    private val tdLibAuthManager: TdLibAuthManager = mockk(relaxed = true)
+    private val tdLibClientManager: TdLibClientManager = mockk(relaxed = true)
+    private val channelResolver: TdlibChannelResolver = mockk(relaxed = true)
+
+    private val prefsFlow = MutableStateFlow(
+        UserPreferences(
+            telegramApiId = 123456,
+            telegramApiHash = "test_hash_abcdef",
+            activeConnectionMode = "USER_ACCOUNT",
+            mtprotoTargetChatId = 0L,
+            mtprotoTargetTitle = "Saved Messages",
+            mtprotoTargetType = "SAVED_MESSAGES"
+        )
+    )
+
+    private val authStateFlow = MutableStateFlow<TdLibAuthState>(TdLibAuthState.Uninitialized)
+
+    @Before
+    fun setUp() {
+        Dispatchers.setMain(testDispatcher)
+        every { preferencesDataSource.preferencesFlow } returns prefsFlow
+        every { preferencesDataSource.currentPreferences } answers { prefsFlow.value }
+        every { tdLibAuthManager.authState } returns authStateFlow
+        coEvery { tdLibClientManager.autoConnectIfConfigured() } returns true
+        coEvery { channelResolver.getSavedMessagesChatId() } returns AppResult.Success(998877L)
+    }
+
+    @After
+    fun tearDown() {
+        Dispatchers.resetMain()
+    }
+
+    @Test
+    fun testInit_autoConnectsAndDerivesConnectingSessionState() = runTest(testDispatcher) {
+        val viewModel = SettingsViewModel(
+            context = context,
+            preferencesDataSource = preferencesDataSource,
+            tdLibAuthManager = tdLibAuthManager,
+            tdLibClientManager = tdLibClientManager,
+            channelResolver = channelResolver
+        )
+
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.uiState.collect()
+        }
+
+        testScheduler.advanceUntilIdle()
+
+        // Eager auto-connect should have been called
+        coVerify { tdLibClientManager.autoConnectIfConfigured() }
+
+        val state = viewModel.uiState.value
+        assertTrue("hasConfiguredSession should be true when API ID & hash exist", state.hasConfiguredSession)
+        assertTrue("isSessionConnecting should be true when auth state is Uninitialized with credentials", state.isSessionConnecting)
+    }
+
+    @Test
+    fun testAuthSuccess_autoRestoresSavedMessagesIfTargetChatIsZero() = runTest(testDispatcher) {
+        val viewModel = SettingsViewModel(
+            context = context,
+            preferencesDataSource = preferencesDataSource,
+            tdLibAuthManager = tdLibAuthManager,
+            tdLibClientManager = tdLibClientManager,
+            channelResolver = channelResolver
+        )
+
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.uiState.collect()
+        }
+
+        testScheduler.advanceUntilIdle()
+
+        // TDLib finishes auth and becomes Authenticated
+        authStateFlow.value = TdLibAuthState.Authenticated(
+            userId = 12345L,
+            firstName = "John",
+            lastName = "Doe",
+            username = "johndoe",
+            phoneNumber = "+1234567890",
+            isPremium = true
+        )
+
+        testScheduler.advanceUntilIdle()
+
+        // Should automatically resolve Saved Messages and persist
+        coVerify { channelResolver.getSavedMessagesChatId() }
+        coVerify { preferencesDataSource.setMtprotoTargetChat(998877L, "Saved Messages") }
+        coVerify { preferencesDataSource.setMtprotoTargetType("SAVED_MESSAGES") }
+
+        val state = viewModel.uiState.value
+        assertTrue(state.hasConfiguredSession)
+        assertFalse(state.isSessionConnecting)
+        assertTrue(state.tdLibAuthState is TdLibAuthState.Authenticated)
+    }
+
+    @Test
+    fun testAuthSuccess_preservesExistingCustomTargetChatId() = runTest(testDispatcher) {
+        prefsFlow.value = prefsFlow.value.copy(
+            mtprotoTargetChatId = -1001999999999L,
+            mtprotoTargetTitle = "TeleVault Cloud (Channel)",
+            mtprotoTargetType = "CHANNEL"
+        )
+
+        val viewModel = SettingsViewModel(
+            context = context,
+            preferencesDataSource = preferencesDataSource,
+            tdLibAuthManager = tdLibAuthManager,
+            tdLibClientManager = tdLibClientManager,
+            channelResolver = channelResolver
+        )
+
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.uiState.collect()
+        }
+
+        testScheduler.advanceUntilIdle()
+
+        authStateFlow.value = TdLibAuthState.Authenticated(
+            userId = 12345L,
+            firstName = "John",
+            lastName = "Doe",
+            username = "johndoe",
+            phoneNumber = "+1234567890",
+            isPremium = false
+        )
+
+        testScheduler.advanceUntilIdle()
+
+        // Should NOT overwrite custom destination
+        coVerify(exactly = 0) { channelResolver.getSavedMessagesChatId() }
+        coVerify(exactly = 0) { preferencesDataSource.setMtprotoTargetChat(any(), any()) }
+    }
+
+    @Test
+    fun testLogOut_clearsStoredCredentialsAndDestination() = runTest(testDispatcher) {
+        val viewModel = SettingsViewModel(
+            context = context,
+            preferencesDataSource = preferencesDataSource,
+            tdLibAuthManager = tdLibAuthManager,
+            tdLibClientManager = tdLibClientManager,
+            channelResolver = channelResolver
+        )
+
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.uiState.collect()
+        }
+
+        testScheduler.advanceUntilIdle()
+
+        viewModel.logOutTdLib()
+        testScheduler.advanceUntilIdle()
+
+        coVerify { tdLibAuthManager.logOut() }
+        coVerify { preferencesDataSource.setTelegramApiCredentials(0, "") }
+        coVerify { preferencesDataSource.setMtprotoTargetChat(0L, "Saved Messages") }
+        coVerify { preferencesDataSource.setMtprotoTargetType("SAVED_MESSAGES") }
+    }
+}
