@@ -59,3 +59,15 @@
 # OkHttp DoH
 -keep class okhttp3.dnsoverhttps.** { *; }
 
+# Core Crypto & Security
+-keep class com.televault.core.crypto.** { *; }
+-dontwarn com.televault.core.crypto.**
+-keep class com.televault.core.data.security.** { *; }
+-keep class com.televault.core.data.model.** { *; }
+-keep class com.televault.feature.backups.gist.** { *; }
+
+# Keep native methods
+-keepclasseswithmembernames class * {
+    native <methods>;
+}
+

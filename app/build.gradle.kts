@@ -55,6 +55,55 @@ android {
         checkReleaseBuilds = false
         abortOnError = false
     }
+
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("armeabi-v7a", "arm64-v8a")
+            isUniversalApk = false
+        }
+    }
+
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+        resources {
+            excludes += setOf(
+                "/META-INF/{AL2.0,LGPL2.1}",
+                "META-INF/*.version",
+                "META-INF/DEPENDENCIES"
+            )
+        }
+    }
+}
+
+tasks.register("copyReleaseApksToBuildOutput") {
+    doLast {
+        val outputDir = rootProject.file("build_output")
+        outputDir.mkdirs()
+        val apkDir = layout.buildDirectory.dir("outputs/apk/release").get().asFile
+        val version = android.defaultConfig.versionName ?: "1.0.0"
+
+        val arm64Apk = File(apkDir, "app-arm64-v8a-release.apk")
+        val armv7Apk = File(apkDir, "app-armeabi-v7a-release.apk")
+
+        if (arm64Apk.exists()) {
+            val dest = File(outputDir, "TeleVault-v$version-arm64-v8a.apk")
+            arm64Apk.copyTo(dest, overwrite = true)
+            println("Copied ${arm64Apk.name} to ${dest.absolutePath} (${dest.length()} bytes)")
+        }
+        if (armv7Apk.exists()) {
+            val dest = File(outputDir, "TeleVault-v$version-armeabi-v7a.apk")
+            armv7Apk.copyTo(dest, overwrite = true)
+            println("Copied ${armv7Apk.name} to ${dest.absolutePath} (${dest.length()} bytes)")
+        }
+    }
+}
+
+tasks.matching { it.name == "assembleRelease" }.configureEach {
+    finalizedBy("copyReleaseApksToBuildOutput")
 }
 
 dependencies {

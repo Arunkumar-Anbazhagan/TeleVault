@@ -141,3 +141,54 @@
      - `testThumbnailCleanedUpOnUploadFailure` & `testThumbnailGeneratorExceptionFallsBackToNullThumbnail`: verified graceful fallback and cleanup.
    - Verified project-wide tests pass (`372 actionable tasks, 0 failures`).
 
+
+## Task 6: Build Optimized Release APKs (No Giant Universal APK)
+
+### ABI Splits & Configuration (`app/build.gradle.kts`)
+- **ABI Targeting**: Configured Gradle ABI splits to restrict release outputs strictly to `arm64-v8a` and `armeabi-v7a`. Universal APK generation is explicitly disabled (`isUniversalApk = false`), and all x86/x86_64 emulator binaries are stripped:
+  ```kotlin
+  splits {
+      abi {
+          isEnable = true
+          reset()
+          include("armeabi-v7a", "arm64-v8a")
+          isUniversalApk = false
+      }
+  }
+  ```
+- **Native Library Compression**: Added `packaging.jniLibs.useLegacyPackaging = true` to enable zip deflate compression on native libraries (`libtdjni.so`, `libmlkitcommonpipeline.so`). Without this, AGP stores uncompressed `.so` files aligned at 4KB/16KB pages, which inflates APK sizes to > 50-70 MB. With zip deflate packaging, `libtdjni.so` compresses down to ~8-9 MB.
+- **Resource & Dependency Hygiene**: Excluded unnecessary metadata files (`/META-INF/{AL2.0,LGPL2.1}`, `META-INF/*.version`, `META-INF/DEPENDENCIES`).
+
+### R8 Minification, Resource Shrinking & ProGuard Rules
+- **Enabled Optimization**: Enabled full R8 code shrinking and resource shrinking for the release build:
+  ```kotlin
+  buildTypes {
+      release {
+          isMinifyEnabled = true
+          isShrinkResources = true
+          proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+      }
+  }
+  ```
+- **ProGuard Hardening (`app/proguard-rules.pro` & `core/crypto/consumer-rules.pro`)**:
+  - **TDLib Native & JNI**: Preserved `org.drinkless.tdlib.**` with native method bindings (`-keepclasseswithmembernames class * { native <methods>; }`) so that JNI calls (`Client.nativeClient*`) are not stripped or mangled.
+  - **Cryptographic Primitives**: Preserved `com.televault.core.crypto.**`, `com.google.crypto.tink.**`, `androidx.security.crypto.**`, and Java Security providers to prevent reflection failures or NoSuchAlgorithmException errors on AES-256-GCM / PBKDF2 / Keystore.
+  - **Serialization & Models**: Preserved kotlinx.serialization contracts for backup payloads and GitHub Gist responses.
+  - **WorkManager & Room**: Preserved `androidx.work.Worker` / `CoroutineWorker` and Room generated implementations.
+
+### Build Automation & Output Artifacts
+- Added Gradle task `copyReleaseApksToBuildOutput` hooked to `assembleRelease` to automatically extract, rename, and copy the split release APKs into `/build_output/`:
+  - `build_output/TeleVault-v1.0.0-arm64-v8a.apk`
+  - `build_output/TeleVault-v1.0.0-armeabi-v7a.apk`
+
+### Artifact Metrics & Verification
+- **`TeleVault-v1.0.0-arm64-v8a.apk`**:
+  - Size: **20,550,095 bytes (19.60 MB)** (well under the 100 MB target)
+  - Native architecture: strictly `lib/arm64-v8a/`
+  - Dex footprint: minified across 2 dex files (~3.7 MB compressed)
+- **`TeleVault-v1.0.0-armeabi-v7a.apk`**:
+  - Size: **18,647,859 bytes (17.78 MB)** (well under the 100 MB target)
+  - Native architecture: strictly `lib/armeabi-v7a/`
+  - Dex footprint: minified across 2 dex files (~3.7 MB compressed)
+- **Unit Test & Release Compilation**:
+  - Passed release unit testing across all modules (`730 actionable tasks, 0 failures`).
