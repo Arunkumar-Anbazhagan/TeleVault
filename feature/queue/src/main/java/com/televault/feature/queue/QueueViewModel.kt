@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -62,7 +63,8 @@ class QueueViewModel @Inject constructor(
             selectedFilter = filter,
             isEnginePaused = engineProgress.isPaused
         )
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), QueueUiState())
+    }.flowOn(kotlinx.coroutines.Dispatchers.Default)
+    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), QueueUiState())
 
     fun setFilter(status: UploadStatus?) {
         _selectedFilter.value = status

@@ -47,6 +47,15 @@ class UploadNotificationHelper @Inject constructor(
         }
     }
 
+    @Volatile
+    private var lastNotificationTimeMs = 0L
+    @Volatile
+    private var lastPercent = -1
+    @Volatile
+    private var lastFileName = ""
+    @Volatile
+    private var lastPaused: Boolean? = null
+
     fun buildUploadNotification(
         currentFileName: String,
         completedCount: Int,
@@ -54,6 +63,18 @@ class UploadNotificationHelper @Inject constructor(
         progressPercent: Int,
         isPaused: Boolean
     ): Notification {
+        val launchIntent = context.packageManager.getLaunchIntentForPackage(context.packageName)?.apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val contentPendingIntent = launchIntent?.let {
+            PendingIntent.getActivity(
+                context,
+                0,
+                it,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+        }
+
         val pauseIntent = Intent(context, UploadForegroundService::class.java).apply {
             action = if (isPaused) ACTION_RESUME else ACTION_PAUSE
         }
@@ -93,6 +114,11 @@ class UploadNotificationHelper @Inject constructor(
             .setProgress(100, progressPercent.coerceIn(0, 100), false)
             .setOngoing(!isPaused)
             .setOnlyAlertOnce(true)
+            .apply {
+                if (contentPendingIntent != null) {
+                    setContentIntent(contentPendingIntent)
+                }
+            }
             .addAction(
                 if (isPaused) android.R.drawable.ic_media_play else android.R.drawable.ic_media_pause,
                 if (isPaused) "Resume" else "Pause",
@@ -107,6 +133,7 @@ class UploadNotificationHelper @Inject constructor(
         return builder.build()
     }
 
+    @Synchronized
     fun updateProgress(
         currentFileName: String,
         completedCount: Int,
@@ -114,6 +141,23 @@ class UploadNotificationHelper @Inject constructor(
         progressPercent: Int,
         isPaused: Boolean = false
     ) {
+        val now = System.currentTimeMillis()
+        val percentChanged = progressPercent != lastPercent
+        val fileChanged = currentFileName != lastFileName
+        val pauseStateChanged = lastPaused != isPaused
+        val isMilestone = progressPercent == 0 || progressPercent >= 100
+        val timeElapsed = (now - lastNotificationTimeMs) >= 500L
+
+        // Throttle rapid notification updates to prevent flooding system_server and freezing SystemUI gestures
+        if (!fileChanged && !pauseStateChanged && !isMilestone && (!timeElapsed || !percentChanged)) {
+            return
+        }
+
+        lastNotificationTimeMs = now
+        lastPercent = progressPercent
+        lastFileName = currentFileName
+        lastPaused = isPaused
+
         val notification = buildUploadNotification(
             currentFileName = currentFileName,
             completedCount = completedCount,
