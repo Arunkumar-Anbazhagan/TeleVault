@@ -305,12 +305,13 @@ class MultiBotUploadEngine @Inject constructor(
 
         val previewsEnabled = prefs.uploadPreviewsEnabled
 
+        val resEnum = com.televault.core.media.preview.PreviewResolution.fromString(prefs.previewResolution)
         val previewBytes = if (previewsEnabled && !shouldEncrypt && isImage) {
             try {
                 PreviewGenerator.generatePreview(
                     inputStreamProvider = rawStreamProvider,
-                    maxDimension = 1280,
-                    quality = 85
+                    maxDimension = resEnum.maxDimension,
+                    quality = resEnum.quality
                 )
             } catch (e: Exception) {
                 StructuredLogger.w("MultiBotUploadEngine", "Preview generation failed for ${mediaFile.fileName}: ${e.message}")

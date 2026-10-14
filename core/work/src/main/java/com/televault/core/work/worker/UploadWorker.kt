@@ -21,7 +21,8 @@ class UploadWorker @AssistedInject constructor(
     @Assisted params: WorkerParameters,
     private val queueDao: QueueDao,
     private val preferencesDataSource: TeleVaultPreferencesDataSource,
-    private val tdLibClientManager: TdLibClientManager
+    private val tdLibClientManager: TdLibClientManager,
+    private val mediaBackupCoordinator: com.televault.core.work.backup.MediaBackupCoordinator
 ) : CoroutineWorker(context, params) {
 
     override suspend fun doWork(): Result {
@@ -31,6 +32,12 @@ class UploadWorker @AssistedInject constructor(
             tdLibClientManager.autoConnectIfConfigured()
         } catch (e: Exception) {
             StructuredLogger.w("UploadWorker", "TDLib auto-connect warning: ${e.message}")
+        }
+
+        try {
+            mediaBackupCoordinator.scanAndEnqueueNewMedia()
+        } catch (e: Exception) {
+            StructuredLogger.w("UploadWorker", "Media scan warning: ${e.message}")
         }
 
         val pending = queueDao.getPendingItems(1)

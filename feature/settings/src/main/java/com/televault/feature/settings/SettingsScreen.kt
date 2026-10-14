@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Sync
@@ -101,6 +102,7 @@ fun SettingsScreen(
     var showSupergroupConfirmDialog by remember { mutableStateOf(false) }
     var showGroupConfirmDialog by remember { mutableStateOf(false) }
     var groupInviteUserIdInput by remember { mutableStateOf("") }
+    var showTimeDialog by remember { mutableStateOf(false) }
 
     Surface(
 
@@ -661,6 +663,163 @@ fun SettingsScreen(
                                     )
                                 }
 
+                                if (showTimeDialog) {
+                                    var dialogHour by remember(showTimeDialog) { mutableStateOf(prefs.scheduledBackupHour) }
+                                    var dialogMinute by remember(showTimeDialog) { mutableStateOf(prefs.scheduledBackupMinute) }
+
+                                    AlertDialog(
+                                        onDismissRequest = { showTimeDialog = false },
+                                        title = {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Icon(Icons.Default.Schedule, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                                Spacer(modifier = Modifier.width(8.dp))
+                                                Text("Daily Backup Schedule")
+                                            }
+                                        },
+                                        text = {
+                                            Column {
+                                                Text(
+                                                    "Set the time when TeleVault automatically scans and backs up your media every day:",
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                                Spacer(modifier = Modifier.height(16.dp))
+
+                                                Text("Quick Presets", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                                                Spacer(modifier = Modifier.height(6.dp))
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    OutlinedButton(
+                                                        modifier = Modifier.weight(1f),
+                                                        onClick = { dialogHour = 0; dialogMinute = 0 }
+                                                    ) {
+                                                        Text("12:00 AM", style = MaterialTheme.typography.labelSmall)
+                                                    }
+                                                    OutlinedButton(
+                                                        modifier = Modifier.weight(1f),
+                                                        onClick = { dialogHour = 2; dialogMinute = 0 }
+                                                    ) {
+                                                        Text("02:00 AM", style = MaterialTheme.typography.labelSmall)
+                                                    }
+                                                    OutlinedButton(
+                                                        modifier = Modifier.weight(1f),
+                                                        onClick = { dialogHour = 4; dialogMinute = 0 }
+                                                    ) {
+                                                        Text("04:00 AM", style = MaterialTheme.typography.labelSmall)
+                                                    }
+                                                }
+
+                                                Spacer(modifier = Modifier.height(20.dp))
+                                                Text("Custom Time", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                                                Spacer(modifier = Modifier.height(8.dp))
+
+                                                val amPm = if (dialogHour < 12) "AM" else "PM"
+                                                val displayHour = when {
+                                                    dialogHour == 0 -> 12
+                                                    dialogHour > 12 -> dialogHour - 12
+                                                    else -> dialogHour
+                                                }
+
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.Center
+                                                ) {
+                                                    // Hour controls
+                                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                                        Text("Hour", style = MaterialTheme.typography.labelSmall)
+                                                        Spacer(modifier = Modifier.height(4.dp))
+                                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                                            OutlinedButton(
+                                                                onClick = {
+                                                                    dialogHour = if (dialogHour == 0) 23 else dialogHour - 1
+                                                                }
+                                                            ) {
+                                                                Text("-", fontWeight = FontWeight.Bold)
+                                                            }
+                                                            Spacer(modifier = Modifier.width(8.dp))
+                                                            Text(
+                                                                String.format("%02d", displayHour),
+                                                                style = MaterialTheme.typography.titleLarge,
+                                                                fontWeight = FontWeight.Bold
+                                                            )
+                                                            Spacer(modifier = Modifier.width(8.dp))
+                                                            OutlinedButton(
+                                                                onClick = {
+                                                                    dialogHour = if (dialogHour == 23) 0 else dialogHour + 1
+                                                                }
+                                                            ) {
+                                                                Text("+", fontWeight = FontWeight.Bold)
+                                                            }
+                                                        }
+                                                    }
+
+                                                    Spacer(modifier = Modifier.width(16.dp))
+                                                    Text(":", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                                                    Spacer(modifier = Modifier.width(16.dp))
+
+                                                    // Minute controls
+                                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                                        Text("Minute", style = MaterialTheme.typography.labelSmall)
+                                                        Spacer(modifier = Modifier.height(4.dp))
+                                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                                            OutlinedButton(
+                                                                onClick = {
+                                                                    dialogMinute = (dialogMinute - 5 + 60) % 60
+                                                                }
+                                                            ) {
+                                                                Text("-", fontWeight = FontWeight.Bold)
+                                                            }
+                                                            Spacer(modifier = Modifier.width(8.dp))
+                                                            Text(
+                                                                String.format("%02d", dialogMinute),
+                                                                style = MaterialTheme.typography.titleLarge,
+                                                                fontWeight = FontWeight.Bold
+                                                            )
+                                                            Spacer(modifier = Modifier.width(8.dp))
+                                                            OutlinedButton(
+                                                                onClick = {
+                                                                    dialogMinute = (dialogMinute + 5) % 60
+                                                                }
+                                                            ) {
+                                                                Text("+", fontWeight = FontWeight.Bold)
+                                                            }
+                                                        }
+                                                    }
+
+                                                    Spacer(modifier = Modifier.width(16.dp))
+
+                                                    // AM/PM Toggle
+                                                    Button(
+                                                        onClick = {
+                                                            dialogHour = if (dialogHour < 12) dialogHour + 12 else dialogHour - 12
+                                                        }
+                                                    ) {
+                                                        Text(amPm, fontWeight = FontWeight.Bold)
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        confirmButton = {
+                                            Button(
+                                                onClick = {
+                                                    showTimeDialog = false
+                                                    viewModel.setScheduledBackupTime(dialogHour, dialogMinute)
+                                                }
+                                            ) {
+                                                Text("Save Schedule")
+                                            }
+                                        },
+                                        dismissButton = {
+                                            TextButton(onClick = { showTimeDialog = false }) {
+                                                Text("Cancel")
+                                            }
+                                        }
+                                    )
+                                }
+
                                 // Option 1: Saved Messages
                                 Card(
                                     modifier = Modifier.fillMaxWidth(),
@@ -901,10 +1060,53 @@ fun SettingsScreen(
                                             }
                                         }
                                     }
+
+                                Spacer(modifier = Modifier.height(10.dp))
+
+                                // Rule-Based Forum Topics Sync / Create
+                                Card(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                "Rule-Based Forum Topics",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Text(
+                                                "Create separate forum topics for your active classification rules (Camera, WhatsApp, Screenshots, etc.) in your linked group.",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.width(10.dp))
+                                        Button(
+                                            onClick = viewModel::createRuleTopics,
+                                            enabled = !uiState.isTdLibBusy && uiState.tdLibAuthState is TdLibAuthState.Authenticated && prefs.mtprotoTargetChatId != 0L
+                                        ) {
+                                            if (uiState.isTdLibBusy) {
+                                                CircularProgressIndicator(
+                                                    modifier = Modifier.size(16.dp),
+                                                    color = MaterialTheme.colorScheme.onPrimary,
+                                                    strokeWidth = 2.dp
+                                                )
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text("Creating...")
+                                            } else {
+                                                Text("Create Topics")
+                                            }
+                                        }
+                                    }
                                 }
-
-
-                                if (uiState.channelActionStatus != null) {
                                     Spacer(modifier = Modifier.height(8.dp))
                                     Text(
                                         text = "✓ " + uiState.channelActionStatus!!,
@@ -998,8 +1200,8 @@ fun SettingsScreen(
 
             Spacer(modifier = Modifier.height(20.dp))
 
-            // Media & Thumbnail Previews
-            SectionHeader("Media Previews & Thumbnails", Icons.Default.Image)
+            // Media Previews & File Format
+            SectionHeader("Media Previews & File Format", Icons.Default.Image)
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(16.dp),
@@ -1007,8 +1209,8 @@ fun SettingsScreen(
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     SettingToggle(
-                        title = "Generate & Attach Previews",
-                        subtitle = "Attach rich 320x320 thumbnail previews for images and videos in Telegram (Bot and MTProto)",
+                        title = "Upload Preview Images",
+                        subtitle = "Send an auxiliary viewable photo preview into chat prior to uploading the original file",
                         checked = prefs.uploadPreviewsEnabled,
                         onCheckedChange = viewModel::setUploadPreviewsEnabled
                     )
@@ -1016,90 +1218,324 @@ fun SettingsScreen(
                     if (prefs.uploadPreviewsEnabled) {
                         Spacer(modifier = Modifier.height(16.dp))
                         Text(
-                            text = "Media Upload Quality & Previews",
+                            text = "Preview Resolution",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold
                         )
-                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = "Choose the maximum resolution for generated preview images sent to chat:",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
 
-                        // Option 1: File with thumbnail (original quality)
-                        Card(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { viewModel.setMediaUploadMode("DOCUMENT_WITH_THUMBNAIL") },
-                            shape = RoundedCornerShape(10.dp),
-                            colors = CardDefaults.cardColors(
-                                containerColor = if (prefs.mediaUploadMode == "DOCUMENT_WITH_THUMBNAIL")
-                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
-                                else
-                                    MaterialTheme.colorScheme.surface
-                            )
-                        ) {
-                            Row(
+                        val previewOptions = listOf(
+                            Triple("LOW", "Low (480p)", "Max 480px · 75% quality. Fast uploads, minimal data."),
+                            Triple("MEDIUM", "Medium (720p) · Recommended", "Max 720px · 80% quality. Optimal balance of clarity and size."),
+                            Triple("HIGH", "High (1080p)", "Max 1080px · 85% quality. High-definition preview details.")
+                        )
+
+                        previewOptions.forEach { (key, title, subtitle) ->
+                            Card(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                RadioButton(
-                                    selected = prefs.mediaUploadMode == "DOCUMENT_WITH_THUMBNAIL",
-                                    onClick = { viewModel.setMediaUploadMode("DOCUMENT_WITH_THUMBNAIL") }
+                                    .padding(vertical = 4.dp)
+                                    .clickable { viewModel.setPreviewResolution(key) },
+                                shape = RoundedCornerShape(10.dp),
+                                colors = CardDefaults.cardColors(
+                                    containerColor = if (prefs.previewResolution == key)
+                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
+                                    else
+                                        MaterialTheme.colorScheme.surface
                                 )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Column {
-                                    Text(
-                                        "Upload as file with thumbnail (original quality)",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.SemiBold
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    RadioButton(
+                                        selected = prefs.previewResolution == key,
+                                        onClick = { viewModel.setPreviewResolution(key) }
                                     )
-                                    Text(
-                                        "Preserves full original bytes without re-compression. Generates and embeds a 320px JPEG thumbnail so previews render in chat.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Column {
+                                        Text(
+                                            title,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Text(
+                                            subtitle,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
                                 }
                             }
                         }
+                    }
 
-                        Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(12.dp))
 
-                        // Option 2: Photo (compressed preview)
-                        Card(
+                    // Notice: Files are always uploaded as Documents
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                    ) {
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { viewModel.setMediaUploadMode("PHOTO_PREVIEW") },
-                            shape = RoundedCornerShape(10.dp),
-                            colors = CardDefaults.cardColors(
-                                containerColor = if (prefs.mediaUploadMode == "PHOTO_PREVIEW")
-                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
-                                else
-                                    MaterialTheme.colorScheme.surface
+                                .padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                Icons.Default.Description,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(24.dp)
                             )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column {
+                                Text(
+                                    "Original Files Always As Document Format",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    "All media files are uploaded strictly as uncompressed documents (InputMessageDocument / sendDocument) to preserve original byte-for-byte fidelity without Telegram compression.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(20.dp))
+
+            // Backup & Upload Schedule Section
+            SectionHeader("Backup & Upload Schedule", Icons.Default.Schedule)
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Text(
+                        "Upload Trigger & Schedule",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        "Choose when TeleVault scans your device and uploads your media:",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    // Mode 1: As soon as detected
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { viewModel.setBackupScheduleMode("AS_SOON_AS_DETECTED") },
+                        shape = RoundedCornerShape(12.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = if (prefs.backupScheduleMode == "AS_SOON_AS_DETECTED")
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
+                            else
+                                MaterialTheme.colorScheme.surface
+                        )
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = prefs.backupScheduleMode == "AS_SOON_AS_DETECTED",
+                                onClick = { viewModel.setBackupScheduleMode("AS_SOON_AS_DETECTED") }
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Column {
+                                Text(
+                                    "As Soon as Detected (Real-time)",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    "Real-time MediaStore ContentObserver automatically scans, categorizes, and queues new photos and videos immediately upon capture.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    // Mode 2: Scheduled Daily
+                    val formattedScheduledTime = remember(prefs.scheduledBackupHour, prefs.scheduledBackupMinute) {
+                        val h = prefs.scheduledBackupHour
+                        val m = prefs.scheduledBackupMinute
+                        val amPm = if (h < 12) "AM" else "PM"
+                        val displayH = when {
+                            h == 0 -> 12
+                            h > 12 -> h - 12
+                            else -> h
+                        }
+                        String.format("%02d:%02d %s", displayH, m, amPm)
+                    }
+
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { viewModel.setBackupScheduleMode("SCHEDULED") },
+                        shape = RoundedCornerShape(12.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = if (prefs.backupScheduleMode == "SCHEDULED")
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
+                            else
+                                MaterialTheme.colorScheme.surface
+                        )
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp)
                         ) {
                             Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(12.dp),
+                                modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 RadioButton(
-                                    selected = prefs.mediaUploadMode == "PHOTO_PREVIEW",
-                                    onClick = { viewModel.setMediaUploadMode("PHOTO_PREVIEW") }
+                                    selected = prefs.backupScheduleMode == "SCHEDULED",
+                                    onClick = { viewModel.setBackupScheduleMode("SCHEDULED") }
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Column {
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        "Upload as photo (compressed preview)",
+                                        "Scheduled at Custom Time (Daily)",
                                         style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.SemiBold
+                                        fontWeight = FontWeight.Bold
                                     )
                                     Text(
-                                        "Uploads images as native Telegram photos with automatic server-generated previews for instant display in chats.",
+                                        "Runs an automated daily scan and backup at your chosen time via background WorkManager.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                             }
+
+                            if (prefs.backupScheduleMode == "SCHEDULED") {
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 40.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column {
+                                        Text(
+                                            "Scheduled Time:",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Text(
+                                            formattedScheduledTime,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                    Button(
+                                        onClick = { showTimeDialog = true },
+                                        shape = RoundedCornerShape(8.dp)
+                                    ) {
+                                        Icon(Icons.Default.Schedule, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Change Time")
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    // Mode 3: Manual Only
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { viewModel.setBackupScheduleMode("MANUAL") },
+                        shape = RoundedCornerShape(12.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = if (prefs.backupScheduleMode == "MANUAL")
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
+                            else
+                                MaterialTheme.colorScheme.surface
+                        )
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = prefs.backupScheduleMode == "MANUAL",
+                                onClick = { viewModel.setBackupScheduleMode("MANUAL") }
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Column {
+                                Text(
+                                    "Manual Only",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    "Background observers and daily schedules are disabled. Media will only be uploaded when you trigger a backup manually.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    // Run Backup Now button
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "Manual Backup Trigger",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                "Immediately scan for new photos and launch upload queue",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Button(
+                            onClick = viewModel::runBackupNow,
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Icon(Icons.Default.CloudUpload, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Run Backup Now")
                         }
                     }
                 }

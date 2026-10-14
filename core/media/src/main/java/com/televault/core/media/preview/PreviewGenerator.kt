@@ -5,6 +5,18 @@ import android.graphics.BitmapFactory
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 
+enum class PreviewResolution(val maxDimension: Int, val quality: Int, val displayName: String, val subtitle: String) {
+    LOW(480, 75, "Low (480p)", "Fast upload, compact preview"),
+    MEDIUM(720, 80, "Medium (720p)", "Standard HD, recommended balance"),
+    HIGH(1080, 85, "High (1080p)", "Full HD, sharpest visual preview");
+
+    companion object {
+        fun fromString(value: String): PreviewResolution {
+            return entries.firstOrNull { it.name.equals(value, ignoreCase = true) } ?: MEDIUM
+        }
+    }
+}
+
 object PreviewGenerator {
 
     /**

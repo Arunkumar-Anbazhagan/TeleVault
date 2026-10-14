@@ -4,7 +4,11 @@ import com.televault.core.common.model.AppResult
 import com.televault.core.common.model.BotStatus
 import com.televault.core.common.util.StructuredLogger
 import com.televault.core.data.database.dao.BotDao
+import com.televault.core.data.database.dao.RuleDao
+import com.televault.core.data.database.dao.TopicCacheDao
 import com.televault.core.data.database.entity.BotEntity
+import com.televault.core.data.database.entity.RuleEntity
+import com.televault.core.data.database.entity.TopicCacheEntity
 import org.drinkless.tdlib.TdApi
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -12,9 +16,24 @@ import javax.inject.Singleton
 @Singleton
 open class TdlibChannelResolver @Inject constructor(
     private val clientManager: TdLibClientManager,
-    private val botDao: BotDao
+    private val botDao: BotDao,
+    private val ruleDao: RuleDao,
+    private val topicCacheDao: TopicCacheDao
 ) {
-    // Secondary constructor for testing without BotDao
+    companion object {
+        val DEFAULT_RULE_TOPICS = listOf(
+            "Screenshots · Tech",
+            "Screenshots",
+            "Camera",
+            "Photos",
+            "WhatsApp",
+            "Instagram",
+            "Videos",
+            "Backups"
+        )
+    }
+
+    // Secondary constructor for testing without injected DAOs
     constructor(clientManager: TdLibClientManager) : this(
         clientManager,
         object : BotDao {
@@ -29,6 +48,31 @@ open class TdlibChannelResolver @Inject constructor(
             override suspend fun incrementFailure(id: Long) {}
             override suspend fun resetFailure(id: Long) {}
             override suspend fun deleteById(id: Long) {}
+        },
+        object : RuleDao {
+            override suspend fun insert(rule: RuleEntity) = 0L
+            override suspend fun insertAll(rules: List<RuleEntity>) {}
+            override suspend fun update(rule: RuleEntity) {}
+            override suspend fun getActiveRulesOrdered() = emptyList<RuleEntity>()
+            override fun getAllFlow() = kotlinx.coroutines.flow.flowOf(emptyList<RuleEntity>())
+            override suspend fun getById(id: Long) = null
+            override suspend fun getCount() = 0
+            override suspend fun deleteById(id: Long) {}
+        },
+        object : TopicCacheDao {
+            private val map = mutableMapOf<Pair<String, String>, Long>()
+            override suspend fun insertOrUpdate(topic: TopicCacheEntity): Long {
+                map[topic.topicName to topic.supergroupId] = topic.messageThreadId
+                return 1L
+            }
+            override suspend fun getTopic(topicName: String, supergroupId: String): TopicCacheEntity? {
+                val tid = map[topicName to supergroupId] ?: return null
+                return TopicCacheEntity(topicName = topicName, messageThreadId = tid, supergroupId = supergroupId)
+            }
+            override suspend fun getAllForSupergroup(supergroupId: String) = emptyList<TopicCacheEntity>()
+            override suspend fun clearForSupergroup(supergroupId: String) {
+                map.keys.removeAll { it.second == supergroupId }
+            }
         }
     )
 
@@ -232,14 +276,21 @@ open class TdlibChannelResolver @Inject constructor(
                     StructuredLogger.w("TdlibChannelResolver", "Initial group greeting skipped: ${e.message}")
                 }
                 
-                // Pre-create initial topics if forum mode is enabled
+                // Pre-create separate topics for all classification rules if forum mode is enabled
                 if (isForum) {
                     try {
-                        getOrCreateTopic(newChatId, "Camera")
-                        getOrCreateTopic(newChatId, "WhatsApp")
-                        getOrCreateTopic(newChatId, "Backups")
+                        val sg = chat.type as? TdApi.ChatTypeSupergroup
+                        if (sg != null) {
+                            clientManager.executeSuspend(TdApi.ToggleSupergroupIsForum(sg.supergroupId, true, false))
+                            StructuredLogger.i("TdlibChannelResolver", "Toggled isForum=true on supergroup ${sg.supergroupId}")
+                        }
                     } catch (e: Exception) {
-                        StructuredLogger.w("TdlibChannelResolver", "Error initializing default topics: ${e.message}")
+                        StructuredLogger.w("TdlibChannelResolver", "ToggleSupergroupIsForum notice: ${e.message}")
+                    }
+                    try {
+                        createRuleTopics(newChatId)
+                    } catch (e: Exception) {
+                        StructuredLogger.w("TdlibChannelResolver", "Error initializing rule topics: ${e.message}")
                     }
                 }
 
@@ -352,8 +403,33 @@ open class TdlibChannelResolver @Inject constructor(
             StructuredLogger.w("TdlibChannelResolver", "Initial group greeting skipped: ${e.message}")
         }
 
-        // Check if basic group was upgraded to supergroup
-        val finalChatId = checkAndResolveMigration(initialChatId)
+        // Upgrade basic group to supergroup so forum topics can be supported
+        var finalChatId = initialChatId
+        try {
+            val upgradeRes = clientManager.executeSuspend(TdApi.UpgradeBasicGroupChatToSupergroupChat(initialChatId))
+            if (upgradeRes is AppResult.Success) {
+                val upgradedChat = upgradeRes.data
+                finalChatId = upgradedChat.id
+                val sgType = upgradedChat.type as? TdApi.ChatTypeSupergroup
+                if (sgType != null) {
+                    clientManager.executeSuspend(TdApi.ToggleSupergroupIsForum(sgType.supergroupId, true, false))
+                    StructuredLogger.i("TdlibChannelResolver", "Upgraded basic group to supergroup forum $finalChatId and enabled forum mode")
+                }
+            } else {
+                finalChatId = checkAndResolveMigration(initialChatId)
+            }
+        } catch (e: Exception) {
+            StructuredLogger.w("TdlibChannelResolver", "Basic group upgrade failed: ${e.message}")
+            finalChatId = checkAndResolveMigration(initialChatId)
+        }
+
+        // Initialize rule-based topics
+        try {
+            createRuleTopics(finalChatId)
+        } catch (e: Exception) {
+            StructuredLogger.w("TdlibChannelResolver", "Error initializing topics on basic group: ${e.message}")
+        }
+
         StructuredLogger.i("TdlibChannelResolver", "Created basic group successfully: $finalChatId (migrated=${finalChatId != initialChatId})")
         return AppResult.Success(finalChatId)
     }
@@ -409,11 +485,80 @@ open class TdlibChannelResolver @Inject constructor(
         }
     }
 
+    /**
+     * Creates separate topics corresponding to all classification rules in a supergroup.
+     * Ensures forum topics are enabled on the chat before creating the topics.
+     */
+    open suspend fun createRuleTopics(chatId: Long, customTopics: List<String>? = null): AppResult<List<String>> {
+        var targetChatId = chatId
+        // 1. Check chat type and ensure forum is enabled
+        val chatRes = clientManager.executeSuspend(TdApi.GetChat(chatId))
+        if (chatRes is AppResult.Success) {
+            val chat = chatRes.data
+            if (chat.type is TdApi.ChatTypeBasicGroup) {
+                // Basic group must be upgraded to supergroup to support topics
+                StructuredLogger.i("TdlibChannelResolver", "Upgrading basic group $chatId to supergroup for topics")
+                val upgradeRes = clientManager.executeSuspend(TdApi.UpgradeBasicGroupChatToSupergroupChat(chatId))
+                if (upgradeRes is AppResult.Success) {
+                    targetChatId = upgradeRes.data.id
+                    val sgType = upgradeRes.data.type as? TdApi.ChatTypeSupergroup
+                    if (sgType != null) {
+                        clientManager.executeSuspend(TdApi.ToggleSupergroupIsForum(sgType.supergroupId, true, false))
+                    }
+                } else {
+                    targetChatId = checkAndResolveMigration(chatId)
+                }
+            } else if (chat.type is TdApi.ChatTypeSupergroup) {
+                val sg = chat.type as TdApi.ChatTypeSupergroup
+                if (!sg.isChannel) {
+                    try {
+                        clientManager.executeSuspend(TdApi.ToggleSupergroupIsForum(sg.supergroupId, true, false))
+                        StructuredLogger.i("TdlibChannelResolver", "Ensured forum mode enabled on supergroupId=${sg.supergroupId}")
+                    } catch (e: Exception) {
+                        StructuredLogger.w("TdlibChannelResolver", "ToggleSupergroupIsForum notice: ${e.message}")
+                    }
+                }
+            }
+        }
+
+        // 2. Resolve rule-based topics
+        val topicsToCreate = if (!customTopics.isNullOrEmpty()) {
+            customTopics
+        } else {
+            val activeRules = try { ruleDao.getActiveRulesOrdered() } catch (e: Exception) { emptyList() }
+            val ruleTopics = if (activeRules.isNotEmpty()) {
+                activeRules.map { it.destinationTopic }
+            } else {
+                DEFAULT_RULE_TOPICS
+            }
+            (ruleTopics + "Backups").map { it.trim() }.filter { it.isNotBlank() && !it.equals("General", ignoreCase = true) }.distinct()
+        }
+
+        StructuredLogger.i("TdlibChannelResolver", "Initializing ${topicsToCreate.size} rule topics in chat $targetChatId: $topicsToCreate")
+        val created = mutableListOf<String>()
+        for (topicName in topicsToCreate) {
+            try {
+                val res = getOrCreateTopic(targetChatId, topicName)
+                if (res is AppResult.Success && res.data != null) {
+                    created.add(topicName)
+                }
+            } catch (e: Exception) {
+                StructuredLogger.w("TdlibChannelResolver", "Failed to create topic '$topicName': ${e.message}")
+            }
+        }
+
+        return AppResult.Success(created)
+    }
 
     /**
      * Resolves a forum topic ID by name in a supergroup.
      */
     open suspend fun resolveTopicThreadId(chatId: Long, topicName: String): AppResult<Long?> {
+        val cached = topicCacheDao.getTopic(topicName, chatId.toString())
+        if (cached != null) {
+            return AppResult.Success(cached.messageThreadId)
+        }
+
         val topicsResult = clientManager.executeSuspend(
             TdApi.GetForumTopics(
                 chatId,
@@ -430,7 +575,21 @@ open class TdlibChannelResolver @Inject constructor(
                 val matched = topicsResult.data.topics.firstOrNull {
                     it.info.name.equals(topicName, ignoreCase = true)
                 }
-                AppResult.Success(matched?.info?.forumTopicId?.toLong())
+                val threadId = matched?.info?.forumTopicId?.toLong()
+                if (threadId != null) {
+                    try {
+                        topicCacheDao.insertOrUpdate(
+                            TopicCacheEntity(
+                                topicName = topicName,
+                                messageThreadId = threadId,
+                                supergroupId = chatId.toString()
+                            )
+                        )
+                    } catch (e: Exception) {
+                        StructuredLogger.w("TdlibChannelResolver", "Failed to cache resolved topic: ${e.message}")
+                    }
+                }
+                AppResult.Success(threadId)
             }
             is AppResult.Error -> AppResult.Error(topicsResult.exception, "Failed to resolve forum topics: ${topicsResult.message}")
             else -> AppResult.Error(IllegalStateException("Unknown response when resolving forum topics"))
@@ -465,6 +624,17 @@ open class TdlibChannelResolver @Inject constructor(
             is AppResult.Success -> {
                 val topicId = createRes.data.forumTopicId.toLong()
                 StructuredLogger.i("TdlibChannelResolver", "Created forum topic '$topicName' with ID=$topicId")
+                try {
+                    topicCacheDao.insertOrUpdate(
+                        TopicCacheEntity(
+                            topicName = topicName,
+                            messageThreadId = topicId,
+                            supergroupId = chatId.toString()
+                        )
+                    )
+                } catch (e: Exception) {
+                    StructuredLogger.w("TdlibChannelResolver", "Failed to cache topic: ${e.message}")
+                }
                 AppResult.Success(topicId)
             }
             is AppResult.Error -> {

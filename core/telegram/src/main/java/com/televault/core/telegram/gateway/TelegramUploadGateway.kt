@@ -56,7 +56,7 @@ class TelegramUploadGateway @Inject constructor(
             ensureReady()
             uploadViaMtproto(task, prefs.mtprotoTargetChatId, prefs.backupTopicId, prefs, onProgress)
         } else {
-            uploadViaBotPool(task, prefs.supergroupChatId, onProgress)
+            uploadViaBotPool(task, prefs.supergroupChatId, prefs, onProgress)
         }
     }
 
@@ -117,13 +117,38 @@ class TelegramUploadGateway @Inject constructor(
             tempThumbFile.absolutePath
         } else null
 
-        val isImage = task.isUnencryptedImage || task.mimeType.startsWith("image/", ignoreCase = true)
-        val shouldUploadAsPhoto = isImage &&
-                prefs.uploadPreviewsEnabled &&
-                prefs.mediaUploadMode.equals("PHOTO_PREVIEW", ignoreCase = true)
+        var tempPreviewFile: File? = null
 
         try {
-            StructuredLogger.i("TelegramUploadGateway", "Routing upload to MTProto engine (Chat: $targetChatId, Thread: $targetThreadId, asPhoto: $shouldUploadAsPhoto)")
+            // If preview toggle is enabled and previewBytes is present, send photo preview first
+            if (task.isUnencryptedImage && task.previewBytes != null && task.previewBytes.isNotEmpty() && prefs.uploadPreviewsEnabled) {
+                tempPreviewFile = withContext(Dispatchers.IO) {
+                    val cacheDir = context?.cacheDir ?: File(System.getProperty("java.io.tmpdir") ?: ".")
+                    val temp = File(cacheDir, "preview_mtproto_${System.currentTimeMillis()}_${task.fileName}.jpg")
+                    FileOutputStream(temp).use { it.write(task.previewBytes) }
+                    temp
+                }
+                StructuredLogger.i("TelegramUploadGateway", "Sending MTProto image preview photo for ${task.fileName}")
+                try {
+                    tdlibUploadEngine.uploadDocument(
+                        chatId = targetChatId,
+                        messageThreadId = targetThreadId,
+                        filePath = tempPreviewFile.absolutePath,
+                        fileName = "preview_${task.fileName}.jpg",
+                        mimeType = "image/jpeg",
+                        caption = "🖼️ Preview",
+                        thumbnailPath = thumbPath,
+                        asPhoto = true,
+                        uploadPreviewsEnabled = true,
+                        onProgress = null
+                    )
+                } catch (e: Exception) {
+                    StructuredLogger.w("TelegramUploadGateway", "MTProto photo preview dispatch skipped: ${e.message}")
+                }
+            }
+
+            // Actual files should ALWAYS be uploaded as document format
+            StructuredLogger.i("TelegramUploadGateway", "Routing actual file upload to MTProto engine as document (Chat: $targetChatId, Thread: $targetThreadId)")
             when (val result = tdlibUploadEngine.uploadDocument(
                 chatId = targetChatId,
                 messageThreadId = targetThreadId,
@@ -132,7 +157,7 @@ class TelegramUploadGateway @Inject constructor(
                 mimeType = task.mimeType,
                 caption = task.caption,
                 thumbnailPath = thumbPath,
-                asPhoto = shouldUploadAsPhoto,
+                asPhoto = false, // Always false for actual files: uploaded strictly as document format
                 uploadPreviewsEnabled = prefs.uploadPreviewsEnabled,
                 onProgress = onProgress
             )) {
@@ -151,12 +176,14 @@ class TelegramUploadGateway @Inject constructor(
         } finally {
             tempFile?.delete()
             tempThumbFile?.delete()
+            tempPreviewFile?.delete()
         }
     }
 
     private suspend fun uploadViaBotPool(
         task: UploadItem,
         supergroupIdPref: String,
+        prefs: com.televault.core.data.datastore.UserPreferences,
         onProgress: ((uploadedBytes: Long, totalBytes: Long) -> Unit)?
     ): AppResult<UploadedItemResult> {
         val bot = botPoolManager.getAvailableBot()
@@ -168,7 +195,7 @@ class TelegramUploadGateway @Inject constructor(
         try {
             StructuredLogger.i("TelegramUploadGateway", "Routing upload to Bot API engine via bot ${bot.username} (Chat: $targetChatId)")
 
-            if (task.isUnencryptedImage && task.previewBytes != null && task.previewBytes.isNotEmpty() && task.previewBytes.size < 10 * 1024 * 1024) {
+            if (task.isUnencryptedImage && task.previewBytes != null && task.previewBytes.isNotEmpty() && prefs.uploadPreviewsEnabled && task.previewBytes.size < 10 * 1024 * 1024) {
                 // 1. Send photo preview inline
                 val photoResult = apiClient.sendPhoto(
                     botToken = bot.token,

@@ -58,16 +58,21 @@ class SettingsViewModel @Inject constructor(
     private val tdLibAuthManager: TdLibAuthManager,
     private val tdLibClientManager: TdLibClientManager,
     private val channelResolver: TdlibChannelResolver,
-    private val botDao: BotDao
+    private val botDao: BotDao,
+    private val workScheduler: com.televault.core.work.scheduler.WorkScheduler
 ) : ViewModel() {
 
-    // Secondary constructor for unit testing without BotDao
+    private var ioDispatcher: kotlinx.coroutines.CoroutineDispatcher = Dispatchers.IO
+
+    // Secondary constructor for unit testing without BotDao/WorkScheduler
     constructor(
         context: Context,
         preferencesDataSource: TeleVaultPreferencesDataSource,
         tdLibAuthManager: TdLibAuthManager,
         tdLibClientManager: TdLibClientManager,
-        channelResolver: TdlibChannelResolver
+        channelResolver: TdlibChannelResolver,
+        workScheduler: com.televault.core.work.scheduler.WorkScheduler? = null,
+        ioDispatcher: kotlinx.coroutines.CoroutineDispatcher = Dispatchers.IO
     ) : this(
         context,
         preferencesDataSource,
@@ -86,8 +91,11 @@ class SettingsViewModel @Inject constructor(
             override suspend fun incrementFailure(id: Long) {}
             override suspend fun resetFailure(id: Long) {}
             override suspend fun deleteById(id: Long) {}
-        }
-    )
+        },
+        workScheduler ?: com.televault.core.work.scheduler.WorkScheduler(context)
+    ) {
+        this.ioDispatcher = ioDispatcher
+    }
 
     private val _isBatteryOptimizationIgnored = MutableStateFlow(BatteryOptimizationHelper.isIgnoringBatteryOptimizations(context))
     val isBatteryOptimizationIgnored: StateFlow<Boolean> = _isBatteryOptimizationIgnored.asStateFlow()
@@ -306,7 +314,7 @@ class SettingsViewModel @Inject constructor(
         description: String = "Encrypted personal media vault broadcast channel"
     ) {
         _isTdLibBusy.value = true
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(ioDispatcher) {
             when (val res = channelResolver.getOrCreateBackupChannel(title, description)) {
                 is AppResult.Success -> {
                     preferencesDataSource.setMtprotoTargetChat(res.data, title)
@@ -327,7 +335,7 @@ class SettingsViewModel @Inject constructor(
         description: String = "Encrypted media vault supergroup with topic sections"
     ) {
         _isTdLibBusy.value = true
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(ioDispatcher) {
             when (val res = channelResolver.getOrCreateBackupSupergroup(title, description)) {
                 is AppResult.Success -> {
                     preferencesDataSource.setMtprotoTargetChat(res.data, title)
@@ -348,7 +356,7 @@ class SettingsViewModel @Inject constructor(
         invitedUserId: Long? = null
     ) {
         _isTdLibBusy.value = true
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(ioDispatcher) {
             when (val res = channelResolver.getOrCreateBackupBasicGroup(title, invitedUserId)) {
                 is AppResult.Success -> {
                     preferencesDataSource.setMtprotoTargetChat(res.data, title)
@@ -371,9 +379,60 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
+    fun setPreviewResolution(resolution: String) {
+        viewModelScope.launch {
+            preferencesDataSource.setPreviewResolution(resolution)
+        }
+    }
+
     fun setMediaUploadMode(mode: String) {
         viewModelScope.launch {
             preferencesDataSource.setMediaUploadMode(mode)
+        }
+    }
+
+    fun setBackupScheduleMode(mode: String) {
+        viewModelScope.launch {
+            preferencesDataSource.setBackupScheduleMode(mode)
+        }
+    }
+
+    fun setScheduledBackupTime(hour: Int, minute: Int) {
+        viewModelScope.launch {
+            preferencesDataSource.setScheduledBackupTime(hour, minute)
+        }
+    }
+
+    fun runBackupNow() {
+        val prefs = preferencesDataSource.currentPreferences
+        workScheduler?.triggerUploadWork(prefs)
+        _channelActionStatus.value = "Backup scan and upload initiated."
+    }
+
+    fun createRuleTopics() {
+        val prefs = preferencesDataSource.currentPreferences
+        val targetChatId = prefs.mtprotoTargetChatId
+        if (targetChatId == 0L) {
+            _channelActionStatus.value = "Please link a Supergroup or Group first to create topics."
+            return
+        }
+        _isTdLibBusy.value = true
+        viewModelScope.launch(ioDispatcher) {
+            when (val res = channelResolver.createRuleTopics(targetChatId)) {
+                is AppResult.Success -> {
+                    val topics = res.data
+                    _channelActionStatus.value = if (topics.isNotEmpty()) {
+                        "Created ${topics.size} rule topics: ${topics.joinToString(", ")}"
+                    } else {
+                        "Rule topics initialized and verified in group."
+                    }
+                }
+                is AppResult.Error -> {
+                    _channelActionStatus.value = "Failed to initialize rule topics: ${res.message}"
+                }
+                else -> Unit
+            }
+            _isTdLibBusy.value = false
         }
     }
 

@@ -49,7 +49,11 @@ data class UserPreferences(
     val mtprotoTargetTitle: String = "Saved Messages",
     val mtprotoTargetType: String = "SAVED_MESSAGES", // "SAVED_MESSAGES", "CHANNEL", or "SUPERGROUP"
     val uploadPreviewsEnabled: Boolean = true,
-    val mediaUploadMode: String = "DOCUMENT_WITH_THUMBNAIL" // "PHOTO_PREVIEW" vs "DOCUMENT_WITH_THUMBNAIL"
+    val previewResolution: String = "MEDIUM", // "LOW", "MEDIUM", "HIGH"
+    val mediaUploadMode: String = "DOCUMENT", // always DOCUMENT for actual files
+    val backupScheduleMode: String = "AS_SOON_AS_DETECTED", // "AS_SOON_AS_DETECTED", "SCHEDULED", "MANUAL"
+    val scheduledBackupHour: Int = 0,
+    val scheduledBackupMinute: Int = 0
 )
 
 @Singleton
@@ -92,10 +96,16 @@ open class TeleVaultPreferencesDataSource internal constructor(
         val MTPROTO_TARGET_TITLE = stringPreferencesKey("mtproto_target_title")
         val MTPROTO_TARGET_TYPE = stringPreferencesKey("mtproto_target_type")
         val UPLOAD_PREVIEWS_ENABLED = booleanPreferencesKey("upload_previews_enabled")
+        val PREVIEW_RESOLUTION = stringPreferencesKey("preview_resolution")
         val MEDIA_UPLOAD_MODE = stringPreferencesKey("media_upload_mode")
+        val BACKUP_SCHEDULE_MODE = stringPreferencesKey("backup_schedule_mode")
+        val SCHEDULED_BACKUP_HOUR = intPreferencesKey("scheduled_backup_hour")
+        val SCHEDULED_BACKUP_MINUTE = intPreferencesKey("scheduled_backup_minute")
     }
 
     open val preferencesFlow: Flow<UserPreferences> = context?.dataStore?.data?.map { prefs ->
+        val legacyAuto = prefs[Keys.AUTO_UPLOAD_NEW_MEDIA] ?: false
+        val defaultMode = if (legacyAuto) "AS_SOON_AS_DETECTED" else "AS_SOON_AS_DETECTED"
         UserPreferences(
             supergroupChatId = prefs[Keys.SUPERGROUP_CHAT_ID] ?: "",
             dryRunMode = prefs[Keys.DRY_RUN_MODE] ?: false,
@@ -122,7 +132,11 @@ open class TeleVaultPreferencesDataSource internal constructor(
             mtprotoTargetTitle = prefs[Keys.MTPROTO_TARGET_TITLE] ?: "Saved Messages",
             mtprotoTargetType = prefs[Keys.MTPROTO_TARGET_TYPE] ?: "SAVED_MESSAGES",
             uploadPreviewsEnabled = prefs[Keys.UPLOAD_PREVIEWS_ENABLED] ?: true,
-            mediaUploadMode = prefs[Keys.MEDIA_UPLOAD_MODE] ?: "DOCUMENT_WITH_THUMBNAIL"
+            previewResolution = prefs[Keys.PREVIEW_RESOLUTION] ?: "MEDIUM",
+            mediaUploadMode = prefs[Keys.MEDIA_UPLOAD_MODE] ?: "DOCUMENT",
+            backupScheduleMode = prefs[Keys.BACKUP_SCHEDULE_MODE] ?: defaultMode,
+            scheduledBackupHour = prefs[Keys.SCHEDULED_BACKUP_HOUR] ?: 0,
+            scheduledBackupMinute = prefs[Keys.SCHEDULED_BACKUP_MINUTE] ?: 0
         )
     } ?: kotlinx.coroutines.flow.flowOf(UserPreferences())
 
@@ -186,9 +200,26 @@ open class TeleVaultPreferencesDataSource internal constructor(
             it[Keys.UPLOAD_PREVIEWS_ENABLED] = enabled
         }
     }
+    suspend fun setPreviewResolution(resolution: String) {
+        context?.dataStore?.edit {
+            it[Keys.PREVIEW_RESOLUTION] = resolution
+        }
+    }
     suspend fun setMediaUploadMode(mode: String) {
         context?.dataStore?.edit {
             it[Keys.MEDIA_UPLOAD_MODE] = mode
+        }
+    }
+    suspend fun setBackupScheduleMode(mode: String) {
+        context?.dataStore?.edit {
+            it[Keys.BACKUP_SCHEDULE_MODE] = mode
+            it[Keys.AUTO_UPLOAD_NEW_MEDIA] = (mode == "AS_SOON_AS_DETECTED")
+        }
+    }
+    suspend fun setScheduledBackupTime(hour: Int, minute: Int) {
+        context?.dataStore?.edit {
+            it[Keys.SCHEDULED_BACKUP_HOUR] = hour
+            it[Keys.SCHEDULED_BACKUP_MINUTE] = minute
         }
     }
 
@@ -219,7 +250,11 @@ open class TeleVaultPreferencesDataSource internal constructor(
             it[Keys.MTPROTO_TARGET_TITLE] = prefs.mtprotoTargetTitle
             it[Keys.MTPROTO_TARGET_TYPE] = prefs.mtprotoTargetType
             it[Keys.UPLOAD_PREVIEWS_ENABLED] = prefs.uploadPreviewsEnabled
+            it[Keys.PREVIEW_RESOLUTION] = prefs.previewResolution
             it[Keys.MEDIA_UPLOAD_MODE] = prefs.mediaUploadMode
+            it[Keys.BACKUP_SCHEDULE_MODE] = prefs.backupScheduleMode
+            it[Keys.SCHEDULED_BACKUP_HOUR] = prefs.scheduledBackupHour
+            it[Keys.SCHEDULED_BACKUP_MINUTE] = prefs.scheduledBackupMinute
         }
     }
 }

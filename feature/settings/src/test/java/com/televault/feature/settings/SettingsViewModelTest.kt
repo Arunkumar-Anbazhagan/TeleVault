@@ -265,5 +265,98 @@ class SettingsViewModelTest {
         coVerify { preferencesDataSource.setMtprotoTargetChat(778899L, "TeleVault Group") }
         coVerify { preferencesDataSource.setMtprotoTargetType("BASIC_GROUP") }
     }
+
+    @Test
+    fun testSetPreviewResolution_updatesPreference() = runTest(testDispatcher) {
+        val viewModel = SettingsViewModel(
+            context = context,
+            preferencesDataSource = preferencesDataSource,
+            tdLibAuthManager = tdLibAuthManager,
+            tdLibClientManager = tdLibClientManager,
+            channelResolver = channelResolver
+        )
+
+        viewModel.setPreviewResolution("HIGH")
+        testScheduler.advanceUntilIdle()
+
+        coVerify { preferencesDataSource.setPreviewResolution("HIGH") }
+    }
+
+    @Test
+    fun testSetBackupScheduleMode_updatesPreference() = runTest(testDispatcher) {
+        val viewModel = SettingsViewModel(
+            context = context,
+            preferencesDataSource = preferencesDataSource,
+            tdLibAuthManager = tdLibAuthManager,
+            tdLibClientManager = tdLibClientManager,
+            channelResolver = channelResolver
+        )
+
+        viewModel.setBackupScheduleMode("SCHEDULED")
+        testScheduler.advanceUntilIdle()
+
+        coVerify { preferencesDataSource.setBackupScheduleMode("SCHEDULED") }
+    }
+
+    @Test
+    fun testSetScheduledBackupTime_updatesPreference() = runTest(testDispatcher) {
+        val viewModel = SettingsViewModel(
+            context = context,
+            preferencesDataSource = preferencesDataSource,
+            tdLibAuthManager = tdLibAuthManager,
+            tdLibClientManager = tdLibClientManager,
+            channelResolver = channelResolver
+        )
+
+        viewModel.setScheduledBackupTime(23, 45)
+        testScheduler.advanceUntilIdle()
+
+        coVerify { preferencesDataSource.setScheduledBackupTime(23, 45) }
+    }
+
+    @Test
+    fun testCreateRuleTopics_invokesChannelResolverAndSetsStatus() = runTest(testDispatcher) {
+        prefsFlow.value = prefsFlow.value.copy(mtprotoTargetChatId = -100123456789L)
+        coEvery { channelResolver.createRuleTopics(-100123456789L) } returns AppResult.Success(listOf("Camera", "WhatsApp", "Screenshots"))
+
+        val viewModel = SettingsViewModel(
+            context = context,
+            preferencesDataSource = preferencesDataSource,
+            tdLibAuthManager = tdLibAuthManager,
+            tdLibClientManager = tdLibClientManager,
+            channelResolver = channelResolver,
+            ioDispatcher = testDispatcher
+        )
+
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.uiState.collect()
+        }
+        testScheduler.advanceUntilIdle()
+
+        viewModel.createRuleTopics()
+        testScheduler.advanceUntilIdle()
+
+        coVerify { channelResolver.createRuleTopics(-100123456789L) }
+        assertTrue(viewModel.uiState.value.channelActionStatus?.contains("Created 3 rule topics") == true)
+    }
+
+    @Test
+    fun testRunBackupNow_triggersWorkScheduler() = runTest(testDispatcher) {
+        val mockWorkScheduler: com.televault.core.work.scheduler.WorkScheduler = mockk(relaxed = true)
+
+        val viewModel = SettingsViewModel(
+            context = context,
+            preferencesDataSource = preferencesDataSource,
+            tdLibAuthManager = tdLibAuthManager,
+            tdLibClientManager = tdLibClientManager,
+            channelResolver = channelResolver,
+            workScheduler = mockWorkScheduler
+        )
+
+        viewModel.runBackupNow()
+        testScheduler.advanceUntilIdle()
+
+        io.mockk.verify { mockWorkScheduler.triggerUploadWork(any()) }
+    }
 }
 

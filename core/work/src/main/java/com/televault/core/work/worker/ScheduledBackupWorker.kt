@@ -35,11 +35,20 @@ class ScheduledBackupWorker @AssistedInject constructor(
     private val topicCacheDao: TopicCacheDao,
     private val apiClient: TelegramApiClient,
     private val telegramUploadGateway: TelegramUploadGateway,
-    private val preferencesDataSource: TeleVaultPreferencesDataSource
+    private val preferencesDataSource: TeleVaultPreferencesDataSource,
+    private val mediaBackupCoordinator: com.televault.core.work.backup.MediaBackupCoordinator
 ) : CoroutineWorker(context, params) {
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
-        StructuredLogger.i("ScheduledBackupWorker", "Starting scheduled database backup")
+        StructuredLogger.i("ScheduledBackupWorker", "Starting scheduled backup and media sync")
+
+        // 0. Automatically scan & backup new media according to rules
+        try {
+            val enqueued = mediaBackupCoordinator.scanAndEnqueueNewMedia()
+            StructuredLogger.i("ScheduledBackupWorker", "Scheduled media scan completed: $enqueued new items enqueued")
+        } catch (e: Exception) {
+            StructuredLogger.w("ScheduledBackupWorker", "Scheduled media scan error: ${e.message}")
+        }
 
         var backupFile: File? = null
         try {

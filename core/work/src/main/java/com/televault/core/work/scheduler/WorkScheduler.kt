@@ -27,6 +27,7 @@ class WorkScheduler @Inject constructor(
     companion object {
         const val UNIQUE_UPLOAD_WORK = "televault_upload_work"
         const val UNIQUE_BACKUP_WORK = "televault_periodic_backup_work"
+        const val UNIQUE_SCHEDULED_DAILY_BACKUP_WORK = "televault_daily_scheduled_backup_work"
     }
 
     fun triggerUploadWork(preferences: UserPreferences) {
@@ -68,6 +69,53 @@ class WorkScheduler @Inject constructor(
             request
         )
         StructuredLogger.i("WorkScheduler", "Scheduled periodic backup work every $intervalHours hours")
+    }
+
+    /**
+     * Schedules daily backup and upload at a custom time of day (e.g. 12:00 AM).
+     * Calculates the initial delay until the next occurrence of [hour]:[minute].
+     */
+    fun scheduleDailyBackup(hour: Int, minute: Int, preferences: UserPreferences) {
+        val now = java.util.Calendar.getInstance()
+        val target = java.util.Calendar.getInstance().apply {
+            set(java.util.Calendar.HOUR_OF_DAY, hour)
+            set(java.util.Calendar.MINUTE, minute)
+            set(java.util.Calendar.SECOND, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+            if (before(now) || timeInMillis <= now.timeInMillis) {
+                add(java.util.Calendar.DAY_OF_YEAR, 1)
+            }
+        }
+        val initialDelayMs = target.timeInMillis - now.timeInMillis
+
+        val constraints = Constraints.Builder().apply {
+            val network = if (preferences.requireWifi) NetworkType.UNMETERED else NetworkType.CONNECTED
+            setRequiredNetworkType(network)
+            if (preferences.requireCharging) {
+                setRequiresCharging(true)
+            }
+        }.build()
+
+        val request = PeriodicWorkRequestBuilder<ScheduledBackupWorker>(
+            24,
+            TimeUnit.HOURS
+        )
+        .setConstraints(constraints)
+        .setInitialDelay(initialDelayMs, TimeUnit.MILLISECONDS)
+        .build()
+
+        workManager.enqueueUniquePeriodicWork(
+            UNIQUE_SCHEDULED_DAILY_BACKUP_WORK,
+            ExistingPeriodicWorkPolicy.UPDATE,
+            request
+        )
+        val targetStr = String.format(java.util.Locale.US, "%02d:%02d", hour, minute)
+        StructuredLogger.i("WorkScheduler", "Scheduled daily backup at $targetStr (initial delay: ${initialDelayMs / 1000 / 60} minutes)")
+    }
+
+    fun cancelDailyBackup() {
+        workManager.cancelUniqueWork(UNIQUE_SCHEDULED_DAILY_BACKUP_WORK)
+        StructuredLogger.i("WorkScheduler", "Cancelled daily scheduled backup work")
     }
 
     fun triggerInstantBackup() {

@@ -32,6 +32,9 @@ class TeleVaultApplication : Application(), Configuration.Provider {
     @Inject
     lateinit var tdLibClientManager: com.televault.core.telegram.tdlib.TdLibClientManager
 
+    @Inject
+    lateinit var mediaBackupCoordinator: com.televault.core.work.backup.MediaBackupCoordinator
+
     private val appScope = CoroutineScope(Dispatchers.IO)
 
     override fun onCreate() {
@@ -54,12 +57,38 @@ class TeleVaultApplication : Application(), Configuration.Provider {
             StructuredLogger.e("TeleVaultApplication", "Failed to schedule periodic backups: ${e.message}", e)
         }
 
-        // Register ContentObserver if auto-upload is enabled
+        // Reactively manage ContentObserver vs Scheduled Backup vs Manual based on user preference
         appScope.launch {
-            val prefs = preferencesDataSource.preferencesFlow.first()
-            if (prefs.autoUploadNewMedia) {
-                mediaContentObserver.startListening {
-                    workScheduler.triggerUploadWork(prefs)
+            preferencesDataSource.preferencesFlow.collect { prefs ->
+                when (prefs.backupScheduleMode) {
+                    "AS_SOON_AS_DETECTED" -> {
+                        StructuredLogger.i("TeleVaultApplication", "Activating ContentObserver real-time monitoring")
+                        workScheduler.cancelDailyBackup()
+                        mediaContentObserver.startListening {
+                            appScope.launch {
+                                try {
+                                    val count = mediaBackupCoordinator.scanAndEnqueueNewMedia()
+                                    StructuredLogger.i("TeleVaultApplication", "Real-time ContentObserver processed: $count new media files")
+                                } catch (e: Exception) {
+                                    StructuredLogger.e("TeleVaultApplication", "ContentObserver handler error: ${e.message}", e)
+                                }
+                            }
+                        }
+                    }
+                    "SCHEDULED" -> {
+                        StructuredLogger.i("TeleVaultApplication", "Activating scheduled backup daily at ${prefs.scheduledBackupHour}:${prefs.scheduledBackupMinute}")
+                        mediaContentObserver.stopListening()
+                        workScheduler.scheduleDailyBackup(
+                            hour = prefs.scheduledBackupHour,
+                            minute = prefs.scheduledBackupMinute,
+                            preferences = prefs
+                        )
+                    }
+                    "MANUAL" -> {
+                        StructuredLogger.i("TeleVaultApplication", "Backup mode set to Manual only; stopping background observers")
+                        mediaContentObserver.stopListening()
+                        workScheduler.cancelDailyBackup()
+                    }
                 }
             }
         }
