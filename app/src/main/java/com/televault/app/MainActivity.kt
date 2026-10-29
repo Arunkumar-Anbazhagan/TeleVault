@@ -4,6 +4,10 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
@@ -25,9 +29,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import com.televault.core.common.BatteryOptimizationHelper
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -47,6 +55,11 @@ import com.televault.app.navigation.SettingsDestination
 import com.televault.app.navigation.TopLevelDestination
 import com.televault.app.ui.theme.TeleVaultTheme
 import com.televault.core.data.datastore.TeleVaultPreferencesDataSource
+import com.televault.core.ui.theme.BorderSubtle
+import com.televault.core.ui.theme.CyanAccent
+import com.televault.core.ui.theme.ObsidianSurface
+import com.televault.core.ui.theme.OnDarkSecondary
+import com.televault.core.ui.theme.VioletPrimary
 import com.televault.feature.backups.BackupsScreen
 import com.televault.feature.backups.wizard.ImportWizardScreen
 import com.televault.feature.bots.BotsScreen
@@ -66,6 +79,7 @@ class MainActivity : ComponentActivity() {
     lateinit var preferencesDataSource: TeleVaultPreferencesDataSource
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        installSplashScreen()
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
@@ -139,8 +153,17 @@ fun TeleVaultApp(preferencesDataSource: TeleVaultPreferencesDataSource) {
         bottomBar = {
             if (isTopLevelRoute && currentRoute?.contains("OnboardingDestination") != true) {
                 NavigationBar(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    contentColor = MaterialTheme.colorScheme.onSurface
+                    containerColor = ObsidianSurface,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                    tonalElevation = 8.dp,
+                    modifier = Modifier.drawBehind {
+                        drawLine(
+                            color = BorderSubtle,
+                            start = Offset(0f, 0f),
+                            end = Offset(size.width, 0f),
+                            strokeWidth = 1.dp.toPx()
+                        )
+                    }
                 ) {
                     TopLevelDestination.entries.forEach { topLevel ->
                         val selected = currentRoute?.contains(topLevel.destination::class.simpleName ?: "", ignoreCase = true) == true
@@ -164,11 +187,11 @@ fun TeleVaultApp(preferencesDataSource: TeleVaultPreferencesDataSource) {
                                 )
                             },
                             colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = Color.White,
-                                selectedTextColor = MaterialTheme.colorScheme.primary,
-                                indicatorColor = MaterialTheme.colorScheme.primary,
-                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                selectedIconColor = CyanAccent,
+                                selectedTextColor = CyanAccent,
+                                indicatorColor = VioletPrimary.copy(alpha = 0.25f),
+                                unselectedIconColor = OnDarkSecondary,
+                                unselectedTextColor = OnDarkSecondary
                             )
                         )
                     }
@@ -179,7 +202,11 @@ fun TeleVaultApp(preferencesDataSource: TeleVaultPreferencesDataSource) {
         NavHost(
             navController = navController,
             startDestination = startDestination,
-            modifier = Modifier.padding(innerPadding)
+            modifier = Modifier.padding(innerPadding),
+            enterTransition = { fadeIn(animationSpec = tween(220)) },
+            exitTransition = { fadeOut(animationSpec = tween(180)) },
+            popEnterTransition = { fadeIn(animationSpec = tween(220)) },
+            popExitTransition = { fadeOut(animationSpec = tween(180)) }
         ) {
             composable<OnboardingDestination> {
                 OnboardingScreen(
@@ -200,11 +227,25 @@ fun TeleVaultApp(preferencesDataSource: TeleVaultPreferencesDataSource) {
                 )
             }
 
-            composable<FoldersDestination> {
+            composable<FoldersDestination>(
+                enterTransition = {
+                    slideIntoContainer(AnimatedContentTransitionScope.SlideDirection.Start, tween(260)) + fadeIn(tween(200))
+                },
+                popExitTransition = {
+                    slideOutOfContainer(AnimatedContentTransitionScope.SlideDirection.End, tween(240)) + fadeOut(tween(180))
+                }
+            ) {
                 FoldersScreen()
             }
 
-            composable<BotsDestination> {
+            composable<BotsDestination>(
+                enterTransition = {
+                    slideIntoContainer(AnimatedContentTransitionScope.SlideDirection.Start, tween(260)) + fadeIn(tween(200))
+                },
+                popExitTransition = {
+                    slideOutOfContainer(AnimatedContentTransitionScope.SlideDirection.End, tween(240)) + fadeOut(tween(180))
+                }
+            ) {
                 BotsScreen()
             }
 
@@ -216,7 +257,14 @@ fun TeleVaultApp(preferencesDataSource: TeleVaultPreferencesDataSource) {
                 LibraryScreen()
             }
 
-            composable<BackupsDestination> {
+            composable<BackupsDestination>(
+                enterTransition = {
+                    slideIntoContainer(AnimatedContentTransitionScope.SlideDirection.Start, tween(260)) + fadeIn(tween(200))
+                },
+                popExitTransition = {
+                    slideOutOfContainer(AnimatedContentTransitionScope.SlideDirection.End, tween(240)) + fadeOut(tween(180))
+                }
+            ) {
                 BackupsScreen(
                     onNavigateToImportWizard = { navController.navigate(ImportWizardDestination) }
                 )
@@ -228,7 +276,14 @@ fun TeleVaultApp(preferencesDataSource: TeleVaultPreferencesDataSource) {
                 )
             }
 
-            composable<ImportWizardDestination> {
+            composable<ImportWizardDestination>(
+                enterTransition = {
+                    slideIntoContainer(AnimatedContentTransitionScope.SlideDirection.Start, tween(260)) + fadeIn(tween(200))
+                },
+                popExitTransition = {
+                    slideOutOfContainer(AnimatedContentTransitionScope.SlideDirection.End, tween(240)) + fadeOut(tween(180))
+                }
+            ) {
                 ImportWizardScreen(
                     onNavigateBack = { navController.popBackStack() }
                 )
