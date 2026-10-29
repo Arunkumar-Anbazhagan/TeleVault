@@ -251,5 +251,479 @@ class TdlibChannelResolverTest {
         assertTrue(result is AppResult.Success)
         assertEquals(70707L, (result as AppResult.Success).data)
     }
+
+    @Test
+    fun testVerifyWriteAccessFailsWhenClientNotRunning() = runTest {
+        val nonRunningManager = object : TdLibClientManager() {
+            override val isRunning: Boolean get() = false
+        }
+        val testResolver = TdlibChannelResolver(nonRunningManager)
+        val result = testResolver.verifyWriteAccess(101L)
+        assertTrue(result is com.televault.core.telegram.tdlib.PreflightResult.Failure)
+        assertEquals(
+            com.televault.core.telegram.tdlib.PreflightFailureReason.CLIENT_NOT_INITIALIZED,
+            (result as com.televault.core.telegram.tdlib.PreflightResult.Failure).reason
+        )
+    }
+
+    @Test
+    fun testVerifyWriteAccessFailsWhenNotAuthorized() = runTest {
+        val unauthManager = object : TdLibClientManager() {
+            override val isRunning: Boolean get() = true
+            override fun <T : TdApi.Object> send(query: TdApi.Function<T>, callback: ((AppResult<T>) -> Unit)?) {
+                if (query.constructor == TdApi.GetAuthorizationState.CONSTRUCTOR) {
+                    val waitPhone = TdApi.AuthorizationStateWaitPhoneNumber()
+                    @Suppress("UNCHECKED_CAST")
+                    callback?.invoke(AppResult.Success(waitPhone as T))
+                } else {
+                    @Suppress("UNCHECKED_CAST")
+                    callback?.invoke(AppResult.Success(TdApi.Ok() as T))
+                }
+            }
+        }
+        val testResolver = TdlibChannelResolver(unauthManager)
+        val result = testResolver.verifyWriteAccess(101L)
+        assertTrue(result is com.televault.core.telegram.tdlib.PreflightResult.Failure)
+        assertEquals(
+            com.televault.core.telegram.tdlib.PreflightFailureReason.CLIENT_NOT_AUTHORIZED,
+            (result as com.televault.core.telegram.tdlib.PreflightResult.Failure).reason
+        )
+    }
+
+    @Test
+    fun testVerifyWriteAccessSuccessForSavedMessages() = runTest {
+        val readyManager = object : TdLibClientManager() {
+            override val isRunning: Boolean get() = true
+            override fun <T : TdApi.Object> send(query: TdApi.Function<T>, callback: ((AppResult<T>) -> Unit)?) {
+                when (query.constructor) {
+                    TdApi.GetAuthorizationState.CONSTRUCTOR -> {
+                        @Suppress("UNCHECKED_CAST")
+                        callback?.invoke(AppResult.Success(TdApi.AuthorizationStateReady() as T))
+                    }
+                    TdApi.GetChat.CONSTRUCTOR -> {
+                        val chat = TdApi.Chat().apply {
+                            id = 7777777L
+                            title = "Saved Messages"
+                            type = TdApi.ChatTypePrivate(7777777L)
+                        }
+                        @Suppress("UNCHECKED_CAST")
+                        callback?.invoke(AppResult.Success(chat as T))
+                    }
+                    else -> {
+                        @Suppress("UNCHECKED_CAST")
+                        callback?.invoke(AppResult.Success(TdApi.Ok() as T))
+                    }
+                }
+            }
+        }
+        val testResolver = TdlibChannelResolver(readyManager)
+        val result = testResolver.verifyWriteAccess(7777777L)
+        assertTrue(result is com.televault.core.telegram.tdlib.PreflightResult.Success)
+    }
+
+    @Test
+    fun testVerifyWriteAccessFailsWhenBroadcastChannelNotAdmin() = runTest {
+        val readyManager = object : TdLibClientManager() {
+            override val isRunning: Boolean get() = true
+            override fun <T : TdApi.Object> send(query: TdApi.Function<T>, callback: ((AppResult<T>) -> Unit)?) {
+                when (query.constructor) {
+                    TdApi.GetAuthorizationState.CONSTRUCTOR -> {
+                        @Suppress("UNCHECKED_CAST")
+                        callback?.invoke(AppResult.Success(TdApi.AuthorizationStateReady() as T))
+                    }
+                    TdApi.GetChat.CONSTRUCTOR -> {
+                        val chat = TdApi.Chat().apply {
+                            id = 888888L
+                            title = "Read Only Broadcast Channel"
+                            type = TdApi.ChatTypeSupergroup(999L, true) // isChannel = true
+                        }
+                        @Suppress("UNCHECKED_CAST")
+                        callback?.invoke(AppResult.Success(chat as T))
+                    }
+                    TdApi.GetMe.CONSTRUCTOR -> {
+                        val me = TdApi.User().apply { id = 12345L }
+                        @Suppress("UNCHECKED_CAST")
+                        callback?.invoke(AppResult.Success(me as T))
+                    }
+                    TdApi.GetSupergroup.CONSTRUCTOR -> {
+                        val sg = TdApi.Supergroup().apply {
+                            id = 999L
+                            status = TdApi.ChatMemberStatusMember()
+                            isChannel = true
+                        }
+                        @Suppress("UNCHECKED_CAST")
+                        callback?.invoke(AppResult.Success(sg as T))
+                    }
+                    TdApi.GetChatMember.CONSTRUCTOR -> {
+                        // Regular member (no post rights)
+                        val member = TdApi.ChatMember().apply {
+                            status = TdApi.ChatMemberStatusMember()
+                        }
+                        @Suppress("UNCHECKED_CAST")
+                        callback?.invoke(AppResult.Success(member as T))
+                    }
+                    else -> {
+                        @Suppress("UNCHECKED_CAST")
+                        callback?.invoke(AppResult.Success(TdApi.Ok() as T))
+                    }
+                }
+            }
+        }
+        val testResolver = TdlibChannelResolver(readyManager)
+        val result = testResolver.verifyWriteAccess(888888L)
+        assertTrue(result is com.televault.core.telegram.tdlib.PreflightResult.Failure)
+        val failure = result as com.televault.core.telegram.tdlib.PreflightResult.Failure
+        assertEquals(com.televault.core.telegram.tdlib.PreflightFailureReason.CHANNEL_NOT_ADMIN, failure.reason)
+        assertTrue(failure.fixAction.contains("administrator"))
+    }
+
+    @Test
+    fun testResolveChatByQuery() = runTest {
+        val readyManager = object : TdLibClientManager() {
+            override val isRunning: Boolean get() = true
+            override fun <T : TdApi.Object> send(query: TdApi.Function<T>, callback: ((AppResult<T>) -> Unit)?) {
+                when (query.constructor) {
+                    TdApi.GetMe.CONSTRUCTOR -> {
+                        val me = TdApi.User().apply { id = 5555L }
+                        @Suppress("UNCHECKED_CAST")
+                        callback?.invoke(AppResult.Success(me as T))
+                    }
+                    TdApi.CreatePrivateChat.CONSTRUCTOR -> {
+                        val chat = TdApi.Chat().apply {
+                            id = 5555L
+                            title = "Saved Messages"
+                            type = TdApi.ChatTypePrivate(5555L)
+                        }
+                        @Suppress("UNCHECKED_CAST")
+                        callback?.invoke(AppResult.Success(chat as T))
+                    }
+                    TdApi.GetChat.CONSTRUCTOR -> {
+                        val req = query as TdApi.GetChat
+                        val chat = TdApi.Chat().apply {
+                            id = req.chatId
+                            title = "Direct ID Chat"
+                            type = TdApi.ChatTypeSupergroup(111L, false)
+                        }
+                        @Suppress("UNCHECKED_CAST")
+                        callback?.invoke(AppResult.Success(chat as T))
+                    }
+                    TdApi.SearchPublicChat.CONSTRUCTOR -> {
+                        val req = query as TdApi.SearchPublicChat
+                        val chat = TdApi.Chat().apply {
+                            id = 99999L
+                            title = "Public @${req.username}"
+                            type = TdApi.ChatTypeSupergroup(222L, true)
+                        }
+                        @Suppress("UNCHECKED_CAST")
+                        callback?.invoke(AppResult.Success(chat as T))
+                    }
+                    else -> {
+                        @Suppress("UNCHECKED_CAST")
+                        callback?.invoke(AppResult.Success(TdApi.Ok() as T))
+                    }
+                }
+            }
+        }
+        val testResolver = TdlibChannelResolver(readyManager)
+
+        // 1. Saved messages query
+        val savedRes = testResolver.resolveChatByQuery("Saved Messages")
+        assertTrue(savedRes is AppResult.Success)
+        assertEquals(5555L, (savedRes as AppResult.Success).data.chatId)
+
+        // 2. Direct ID query
+        val idRes = testResolver.resolveChatByQuery("100200300")
+        assertTrue(idRes is AppResult.Success)
+        assertEquals(100200300L, (idRes as AppResult.Success).data.chatId)
+
+        // 3. Username query
+        val usernameRes = testResolver.resolveChatByQuery("@my_backup_channel")
+        assertTrue(usernameRes is AppResult.Success)
+        assertEquals(99999L, (usernameRes as AppResult.Success).data.chatId)
+    }
+
+    @Test
+    fun testReconcileChatHistoryMatchesMachineTags() = runTest {
+        val readyManager = object : TdLibClientManager() {
+            override val isRunning: Boolean get() = true
+            override fun <T : TdApi.Object> send(query: TdApi.Function<T>, callback: ((AppResult<T>) -> Unit)?) {
+                when (query.constructor) {
+                    TdApi.GetChat.CONSTRUCTOR -> {
+                        val chat = TdApi.Chat().apply {
+                            id = 30303L
+                            title = "Reconcile Target Channel"
+                            type = TdApi.ChatTypeSupergroup(404L, true)
+                            viewAsTopics = false
+                        }
+                        @Suppress("UNCHECKED_CAST")
+                        callback?.invoke(AppResult.Success(chat as T))
+                    }
+                    TdApi.GetChatHistory.CONSTRUCTOR -> {
+                        val req = query as TdApi.GetChatHistory
+                        if (req.fromMessageId == 0L) {
+                            val msg1 = TdApi.Message().apply {
+                                id = 1001L
+                                content = TdApi.MessageDocument().apply {
+                                    document = TdApi.Document().apply {
+                                        fileName = "photo1.jpg"
+                                        document = TdApi.File().apply {
+                                            size = 1048576L
+                                            remote = TdApi.RemoteFile().apply {
+                                                uniqueId = "remote_unique_1"
+                                            }
+                                        }
+                                    }
+                                    caption = TdApi.FormattedText().apply {
+                                        text = "Photo caption\n\ntv:v1:0123456789abcdef0123456789abcdef:1048576"
+                                    }
+                                }
+                            }
+                            val msg2 = TdApi.Message().apply {
+                                id = 1002L
+                                content = TdApi.MessageText().apply {
+                                    text = TdApi.FormattedText().apply { text = "Just a text message" }
+                                }
+                            }
+                            val messages = TdApi.Messages(2, arrayOf(msg1, msg2))
+                            @Suppress("UNCHECKED_CAST")
+                            callback?.invoke(AppResult.Success(messages as T))
+                        } else {
+                            val emptyMessages = TdApi.Messages(0, emptyArray())
+                            @Suppress("UNCHECKED_CAST")
+                            callback?.invoke(AppResult.Success(emptyMessages as T))
+                        }
+                    }
+                    else -> {
+                        @Suppress("UNCHECKED_CAST")
+                        callback?.invoke(AppResult.Success(TdApi.Ok() as T))
+                    }
+                }
+            }
+        }
+        val mockMediaFileDao = object : com.televault.core.data.database.dao.MediaFileDao {
+            override suspend fun insert(file: com.televault.core.data.database.entity.MediaFileEntity) = 0L
+            override suspend fun upsert(file: com.televault.core.data.database.entity.MediaFileEntity) = 0L
+            override suspend fun update(file: com.televault.core.data.database.entity.MediaFileEntity) {}
+            override suspend fun findBySha256(sha256: String) = null
+            override suspend fun getById(id: String) = null
+            override suspend fun getByUri(uri: String) = null
+            override fun getAllFlow() = kotlinx.coroutines.flow.flowOf(emptyList<com.televault.core.data.database.entity.MediaFileEntity>())
+            override fun getUploadedFlow() = kotlinx.coroutines.flow.flowOf(emptyList<com.televault.core.data.database.entity.MediaFileEntity>())
+            override fun getTotalCountFlow() = kotlinx.coroutines.flow.flowOf(0)
+            override fun getUploadedCountFlow() = kotlinx.coroutines.flow.flowOf(0)
+            override fun getUploadedBytesFlow() = kotlinx.coroutines.flow.flowOf(null)
+            override suspend fun markUploaded(id: String, uploadedAt: Long, msgId: Long?, fileId: String?) {}
+            override suspend fun findBySha256PrefixAndSize(prefix: String, sizeBytes: Long): com.televault.core.data.database.entity.MediaFileEntity? {
+                return if (prefix.startsWith("0123456789abcdef") && sizeBytes == 1048576L) {
+                    com.televault.core.data.database.entity.MediaFileEntity(
+                        id = "media_1",
+                        uri = "content://media/1",
+                        relativePath = "DCIM/Camera/photo1.jpg",
+                        fileName = "photo1.jpg",
+                        fileSizeBytes = 1048576L,
+                        mimeType = "image/jpeg",
+                        sha256Hash = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+                        dateTakenEpochMs = 1700000000000L,
+                        dateAddedEpochMs = 1700000000000L,
+                        width = 1920,
+                        height = 1080
+                    )
+                } else null
+            }
+            override suspend fun findByFileNameAndSize(fileName: String, sizeBytes: Long) = null
+        }
+        val mockUploadDao = object : com.televault.core.data.database.dao.UploadDao {
+            override suspend fun insertOrIgnore(upload: com.televault.core.data.database.entity.UploadEntity) = 0L
+            override suspend fun upsert(upload: com.televault.core.data.database.entity.UploadEntity) = 0L
+            override suspend fun update(upload: com.televault.core.data.database.entity.UploadEntity) {}
+            override suspend fun findBySha256AndChatId(sha256: String, chatId: Long) = null
+            override suspend fun getUploadedForChat(chatId: Long) = emptyList<com.televault.core.data.database.entity.UploadEntity>()
+            override suspend fun getUploadedCountForChat(chatId: Long) = 0
+            override fun getUploadedCountForChatFlow(chatId: Long) = kotlinx.coroutines.flow.flowOf(0)
+            override suspend fun markUploading(sha256: String, chatId: Long) {}
+            override suspend fun markUploaded(sha256: String, chatId: Long, messageId: Long, remoteFileUniqueId: String?, uploadedAt: Long) {}
+            override suspend fun resetStaleUploading(chatId: Long) {}
+            override suspend fun resetAllStaleUploading() {}
+            override suspend fun getStaleUploading() = emptyList<com.televault.core.data.database.entity.UploadEntity>()
+        }
+        val testResolver = TdlibChannelResolver(
+            clientManager = readyManager,
+            botDao = object : com.televault.core.data.database.dao.BotDao {
+                override suspend fun insertOrUpdate(bot: com.televault.core.data.database.entity.BotEntity) = 0L
+                override suspend fun update(bot: com.televault.core.data.database.entity.BotEntity) {}
+                override suspend fun getById(id: Long) = null
+                override suspend fun getByToken(token: String) = null
+                override suspend fun getAvailableBots() = emptyList<com.televault.core.data.database.entity.BotEntity>()
+                override fun getAllFlow() = kotlinx.coroutines.flow.flowOf(emptyList<com.televault.core.data.database.entity.BotEntity>())
+                override fun getActiveBotCountFlow() = kotlinx.coroutines.flow.flowOf(0)
+                override suspend fun updateStatus(id: Long, status: com.televault.core.common.model.BotStatus, retryUntil: Long) {}
+                override suspend fun incrementFailure(id: Long) {}
+                override suspend fun resetFailure(id: Long) {}
+                override suspend fun deleteById(id: Long) {}
+            },
+            ruleDao = object : com.televault.core.data.database.dao.RuleDao {
+                override suspend fun insert(rule: com.televault.core.data.database.entity.RuleEntity) = 0L
+                override suspend fun insertAll(rules: List<com.televault.core.data.database.entity.RuleEntity>) {}
+                override suspend fun update(rule: com.televault.core.data.database.entity.RuleEntity) {}
+                override suspend fun getActiveRulesOrdered() = emptyList<com.televault.core.data.database.entity.RuleEntity>()
+                override fun getAllFlow() = kotlinx.coroutines.flow.flowOf(emptyList<com.televault.core.data.database.entity.RuleEntity>())
+                override suspend fun getById(id: Long) = null
+                override suspend fun getCount() = 0
+                override suspend fun deleteById(id: Long) {}
+            },
+            topicCacheDao = object : com.televault.core.data.database.dao.TopicCacheDao {
+                override suspend fun insertOrUpdate(topic: com.televault.core.data.database.entity.TopicCacheEntity) = 0L
+                override suspend fun getTopic(topicName: String, supergroupId: String) = null
+                override suspend fun getAllForSupergroup(supergroupId: String) = emptyList<com.televault.core.data.database.entity.TopicCacheEntity>()
+                override suspend fun clearForSupergroup(supergroupId: String) {}
+            },
+            mediaFileDao = mockMediaFileDao,
+            uploadDao = mockUploadDao,
+            context = null
+        )
+        val recResult = testResolver.reconcileChatHistory(30303L)
+        assertTrue(recResult is AppResult.Success)
+        val data = (recResult as AppResult.Success).data
+        assertEquals(2, data.scannedMessages)
+        assertEquals(1, data.matchedFiles)
+    }
+
+    @Test
+    fun testVerifyWriteAccessSuccessForSupergroupCreatorEvenIfDefaultPermissionsDisableDocuments() = runTest {
+        val readyManager = object : TdLibClientManager() {
+            override val isRunning: Boolean get() = true
+            override fun <T : TdApi.Object> send(query: TdApi.Function<T>, callback: ((AppResult<T>) -> Unit)?) {
+                when (query.constructor) {
+                    TdApi.GetAuthorizationState.CONSTRUCTOR -> {
+                        @Suppress("UNCHECKED_CAST")
+                        callback?.invoke(AppResult.Success(TdApi.AuthorizationStateReady() as T))
+                    }
+                    TdApi.GetChat.CONSTRUCTOR -> {
+                        val chat = TdApi.Chat().apply {
+                            id = 55555L
+                            title = "Creator Group"
+                            type = TdApi.ChatTypeSupergroup(123L, false)
+                            permissions = TdApi.ChatPermissions().apply {
+                                canSendDocuments = false
+                                canSendBasicMessages = false
+                            }
+                        }
+                        @Suppress("UNCHECKED_CAST")
+                        callback?.invoke(AppResult.Success(chat as T))
+                    }
+                    TdApi.GetSupergroup.CONSTRUCTOR -> {
+                        val sg = TdApi.Supergroup().apply {
+                            id = 123L
+                            status = TdApi.ChatMemberStatusCreator("", false, true)
+                        }
+                        @Suppress("UNCHECKED_CAST")
+                        callback?.invoke(AppResult.Success(sg as T))
+                    }
+                    TdApi.GetMe.CONSTRUCTOR -> {
+                        @Suppress("UNCHECKED_CAST")
+                        callback?.invoke(AppResult.Success(TdApi.User().apply { id = 999L } as T))
+                    }
+                    else -> {
+                        @Suppress("UNCHECKED_CAST")
+                        callback?.invoke(AppResult.Success(TdApi.Ok() as T))
+                    }
+                }
+            }
+        }
+        val resolver = TdlibChannelResolver(readyManager)
+        val result = resolver.verifyWriteAccess(55555L)
+        assertTrue("Creator must have write access even if default permissions disable documents", result is com.televault.core.telegram.tdlib.PreflightResult.Success)
+    }
+
+    @Test
+    fun testVerifyWriteAccessFailsWhenRegularMemberHasAllSendingDisabled() = runTest {
+        val readyManager = object : TdLibClientManager() {
+            override val isRunning: Boolean get() = true
+            override fun <T : TdApi.Object> send(query: TdApi.Function<T>, callback: ((AppResult<T>) -> Unit)?) {
+                when (query.constructor) {
+                    TdApi.GetAuthorizationState.CONSTRUCTOR -> {
+                        @Suppress("UNCHECKED_CAST")
+                        callback?.invoke(AppResult.Success(TdApi.AuthorizationStateReady() as T))
+                    }
+                    TdApi.GetChat.CONSTRUCTOR -> {
+                        val chat = TdApi.Chat().apply {
+                            id = 66666L
+                            title = "Restricted Group"
+                            type = TdApi.ChatTypeSupergroup(456L, false)
+                            permissions = TdApi.ChatPermissions().apply {
+                                canSendDocuments = false
+                                canSendBasicMessages = false
+                                canSendPhotos = false
+                                canSendVideos = false
+                            }
+                        }
+                        @Suppress("UNCHECKED_CAST")
+                        callback?.invoke(AppResult.Success(chat as T))
+                    }
+                    TdApi.GetSupergroup.CONSTRUCTOR -> {
+                        val sg = TdApi.Supergroup().apply {
+                            id = 456L
+                            status = TdApi.ChatMemberStatusMember()
+                        }
+                        @Suppress("UNCHECKED_CAST")
+                        callback?.invoke(AppResult.Success(sg as T))
+                    }
+                    TdApi.GetMe.CONSTRUCTOR -> {
+                        @Suppress("UNCHECKED_CAST")
+                        callback?.invoke(AppResult.Success(TdApi.User().apply { id = 999L } as T))
+                    }
+                    else -> {
+                        @Suppress("UNCHECKED_CAST")
+                        callback?.invoke(AppResult.Success(TdApi.Ok() as T))
+                    }
+                }
+            }
+        }
+        val resolver = TdlibChannelResolver(readyManager)
+        val result = resolver.verifyWriteAccess(66666L)
+        assertTrue(result is com.televault.core.telegram.tdlib.PreflightResult.Failure)
+        assertEquals(com.televault.core.telegram.tdlib.PreflightFailureReason.NO_SEND_MEDIA_PERMISSION, (result as com.televault.core.telegram.tdlib.PreflightResult.Failure).reason)
+    }
+
+    @Test
+    fun testResolveTopicThreadIdFuzzyMatchWithEmojis() = runTest {
+        val readyManager = object : TdLibClientManager() {
+            override val isRunning: Boolean get() = true
+            override fun <T : TdApi.Object> send(query: TdApi.Function<T>, callback: ((AppResult<T>) -> Unit)?) {
+                when (query.constructor) {
+                    TdApi.GetForumTopics.CONSTRUCTOR -> {
+                        val topics = arrayOf(
+                            TdApi.ForumTopic().apply {
+                                info = TdApi.ForumTopicInfo().apply {
+                                    forumTopicId = 1001
+                                    name = "📷 Camera"
+                                }
+                            },
+                            TdApi.ForumTopic().apply {
+                                info = TdApi.ForumTopicInfo().apply {
+                                    forumTopicId = 1002
+                                    name = "Screenshots · Tech"
+                                }
+                            }
+                        )
+                        @Suppress("UNCHECKED_CAST")
+                        callback?.invoke(AppResult.Success(TdApi.ForumTopics(2, topics, 0, 0, 0) as T))
+                    }
+                    else -> {
+                        @Suppress("UNCHECKED_CAST")
+                        callback?.invoke(AppResult.Success(TdApi.Ok() as T))
+                    }
+                }
+            }
+        }
+        val resolver = TdlibChannelResolver(readyManager)
+        val resCamera = resolver.resolveTopicThreadId(111L, "Camera")
+        assertTrue(resCamera is AppResult.Success)
+        assertEquals(1001L, (resCamera as AppResult.Success).data)
+
+        val resScreenshots = resolver.resolveTopicThreadId(111L, "Screenshots · Tech")
+        assertTrue(resScreenshots is AppResult.Success)
+        assertEquals(1002L, (resScreenshots as AppResult.Success).data)
+    }
 }
 

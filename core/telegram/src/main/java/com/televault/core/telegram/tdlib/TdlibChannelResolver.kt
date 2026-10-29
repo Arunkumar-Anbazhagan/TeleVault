@@ -1,24 +1,63 @@
 package com.televault.core.telegram.tdlib
 
+import android.content.Context
 import com.televault.core.common.model.AppResult
 import com.televault.core.common.model.BotStatus
+import com.televault.core.common.util.CaptionBuilder
 import com.televault.core.common.util.StructuredLogger
 import com.televault.core.data.database.dao.BotDao
+import com.televault.core.data.database.dao.MediaFileDao
 import com.televault.core.data.database.dao.RuleDao
 import com.televault.core.data.database.dao.TopicCacheDao
+import com.televault.core.data.database.dao.UploadDao
 import com.televault.core.data.database.entity.BotEntity
+import com.televault.core.data.database.entity.MediaFileEntity
 import com.televault.core.data.database.entity.RuleEntity
 import com.televault.core.data.database.entity.TopicCacheEntity
+import com.televault.core.data.database.entity.UploadEntity
+import dagger.hilt.android.qualifiers.ApplicationContext
 import org.drinkless.tdlib.TdApi
+import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
+
+sealed class PreflightResult {
+    object Success : PreflightResult()
+    data class Failure(
+        val reason: PreflightFailureReason,
+        val userMessage: String,
+        val fixAction: String
+    ) : PreflightResult()
+}
+
+enum class PreflightFailureReason {
+    CLIENT_NOT_INITIALIZED,
+    CLIENT_NOT_AUTHORIZED,
+    DATABASE_NOT_WRITABLE,
+    CHAT_NOT_RESOLVED,
+    NO_SEND_MEDIA_PERMISSION,
+    CHANNEL_NOT_ADMIN,
+    FORUM_TOPICS_NOT_ALLOWED,
+    CHAT_RESTRICTED_OR_BANNED,
+    UNKNOWN
+}
+
+data class ReconcileResult(
+    val scannedMessages: Int,
+    val matchedFiles: Int,
+    val probableMatches: Int,
+    val newlyMarkedUploaded: Int
+)
 
 @Singleton
 open class TdlibChannelResolver @Inject constructor(
     private val clientManager: TdLibClientManager,
     private val botDao: BotDao,
     private val ruleDao: RuleDao,
-    private val topicCacheDao: TopicCacheDao
+    private val topicCacheDao: TopicCacheDao,
+    private val mediaFileDao: MediaFileDao,
+    private val uploadDao: UploadDao,
+    @ApplicationContext private val context: Context?
 ) {
     companion object {
         val DEFAULT_RULE_TOPICS = listOf(
@@ -26,7 +65,9 @@ open class TdlibChannelResolver @Inject constructor(
             "Screenshots",
             "Camera",
             "Photos",
+            "Pictures",
             "WhatsApp",
+            "Telegram",
             "Instagram",
             "Videos",
             "Backups"
@@ -73,7 +114,38 @@ open class TdlibChannelResolver @Inject constructor(
             override suspend fun clearForSupergroup(supergroupId: String) {
                 map.keys.removeAll { it.second == supergroupId }
             }
-        }
+        },
+        object : MediaFileDao {
+            override suspend fun insert(file: MediaFileEntity) = 0L
+            override suspend fun upsert(file: MediaFileEntity) = 0L
+            override suspend fun update(file: MediaFileEntity) {}
+            override suspend fun findBySha256(sha256: String) = null
+            override suspend fun getById(id: String) = null
+            override suspend fun getByUri(uri: String) = null
+            override fun getAllFlow() = kotlinx.coroutines.flow.flowOf(emptyList<MediaFileEntity>())
+            override fun getUploadedFlow() = kotlinx.coroutines.flow.flowOf(emptyList<MediaFileEntity>())
+            override fun getTotalCountFlow() = kotlinx.coroutines.flow.flowOf(0)
+            override fun getUploadedCountFlow() = kotlinx.coroutines.flow.flowOf(0)
+            override fun getUploadedBytesFlow() = kotlinx.coroutines.flow.flowOf(null)
+            override suspend fun markUploaded(id: String, uploadedAt: Long, msgId: Long?, fileId: String?) {}
+            override suspend fun findBySha256PrefixAndSize(prefix: String, sizeBytes: Long) = null
+            override suspend fun findByFileNameAndSize(fileName: String, sizeBytes: Long) = null
+        },
+        object : UploadDao {
+            override suspend fun insertOrIgnore(upload: UploadEntity) = 0L
+            override suspend fun upsert(upload: UploadEntity) = 0L
+            override suspend fun update(upload: UploadEntity) {}
+            override suspend fun findBySha256AndChatId(sha256: String, chatId: Long) = null
+            override suspend fun getUploadedForChat(chatId: Long) = emptyList<UploadEntity>()
+            override suspend fun getUploadedCountForChat(chatId: Long) = 0
+            override fun getUploadedCountForChatFlow(chatId: Long) = kotlinx.coroutines.flow.flowOf(0)
+            override suspend fun markUploading(sha256: String, chatId: Long) {}
+            override suspend fun markUploaded(sha256: String, chatId: Long, messageId: Long, remoteFileUniqueId: String?, uploadedAt: Long) {}
+            override suspend fun resetStaleUploading(chatId: Long) {}
+            override suspend fun resetAllStaleUploading() {}
+            override suspend fun getStaleUploading() = emptyList<UploadEntity>()
+        },
+        null
     )
 
     /**
@@ -551,29 +623,383 @@ open class TdlibChannelResolver @Inject constructor(
     }
 
     /**
+     * Preflight write-access verification check before upload batch or chat linking.
+     * Inspects TDLib client authorization, directory writability, target chat resolution,
+     * and posting/topic creation permissions.
+     */
+    open suspend fun verifyWriteAccess(chatId: Long, needCreateTopics: Boolean = false): PreflightResult {
+        // 1. Check client initialized
+        if (!clientManager.isRunning) {
+            return PreflightResult.Failure(
+                PreflightFailureReason.CLIENT_NOT_INITIALIZED,
+                "Telegram MTProto client is not running or initialized.",
+                "Go to Settings -> Telegram MTProto and initialize the session."
+            )
+        }
+
+        // 2. Check authorization state
+        val authStateRes = clientManager.executeSuspend(TdApi.GetAuthorizationState())
+        if (authStateRes !is AppResult.Success || authStateRes.data !is TdApi.AuthorizationStateReady) {
+            return PreflightResult.Failure(
+                PreflightFailureReason.CLIENT_NOT_AUTHORIZED,
+                "Telegram MTProto account is not fully authorized.",
+                "Log in with your phone number and verification code in Settings."
+            )
+        }
+
+        // 3. Check database directory writability
+        try {
+            val baseDir = context?.filesDir ?: File(System.getProperty("java.io.tmpdir") ?: ".")
+            val testFile = File(baseDir, "tdlib_rw_check_${System.currentTimeMillis()}.tmp")
+            testFile.writeText("ok")
+            testFile.delete()
+        } catch (e: Exception) {
+            return PreflightResult.Failure(
+                PreflightFailureReason.DATABASE_NOT_WRITABLE,
+                "TDLib session database storage directory is not writable: ${e.message}",
+                "Check Android app storage permissions or restart the app."
+            )
+        }
+
+        // 4. Check target chat resolvable
+        val chatRes = clientManager.executeSuspend(TdApi.GetChat(chatId))
+        val chat = when (chatRes) {
+            is AppResult.Success -> chatRes.data
+            is AppResult.Error -> return PreflightResult.Failure(
+                PreflightFailureReason.CHAT_NOT_RESOLVED,
+                "Unable to resolve target chat (ID: $chatId): ${chatRes.message}",
+                "Ensure the chat ID, username, or invite link is correct and your account has access to the chat."
+            )
+            else -> return PreflightResult.Failure(
+                PreflightFailureReason.CHAT_NOT_RESOLVED,
+                "Unknown response while resolving target chat (ID: $chatId).",
+                "Verify network connection and try again."
+            )
+        }
+
+        // 5. Saved Messages is always writable
+        if (chat.type is TdApi.ChatTypePrivate) {
+            return PreflightResult.Success
+        }
+
+        // 6. Get current user ID to inspect chat member rights
+        val meRes = clientManager.executeSuspend(TdApi.GetMe())
+        val myUserId = (meRes as? AppResult.Success)?.data?.id ?: 0L
+
+        var memberStatus: TdApi.ChatMemberStatus? = null
+        if (chat.type is TdApi.ChatTypeSupergroup) {
+            val sg = chat.type as TdApi.ChatTypeSupergroup
+            try {
+                val sgRes = clientManager.executeSuspend(TdApi.GetSupergroup(sg.supergroupId))
+                if (sgRes is AppResult.Success) {
+                    val data = sgRes.data
+                    if (data is TdApi.Supergroup) {
+                        memberStatus = data.status
+                    }
+                }
+            } catch (e: Exception) {
+                StructuredLogger.w("TdlibChannelResolver", "Supergroup status check notice: ${e.message}")
+            }
+        } else if (chat.type is TdApi.ChatTypeBasicGroup) {
+            val bg = chat.type as TdApi.ChatTypeBasicGroup
+            try {
+                val bgRes = clientManager.executeSuspend(TdApi.GetBasicGroup(bg.basicGroupId))
+                if (bgRes is AppResult.Success) {
+                    val data = bgRes.data
+                    if (data is TdApi.BasicGroup) {
+                        memberStatus = data.status
+                    }
+                }
+            } catch (e: Exception) {
+                StructuredLogger.w("TdlibChannelResolver", "BasicGroup status check notice: ${e.message}")
+            }
+        }
+        if (memberStatus == null && myUserId != 0L) {
+            try {
+                val memberRes = clientManager.executeSuspend(TdApi.GetChatMember(chatId, TdApi.MessageSenderUser(myUserId)))
+                if (memberRes is AppResult.Success) {
+                    val data = memberRes.data
+                    if (data is TdApi.ChatMember) {
+                        memberStatus = data.status
+                    }
+                }
+            } catch (e: Exception) {
+                StructuredLogger.w("TdlibChannelResolver", "ChatMember check notice: ${e.message}")
+            }
+        }
+
+        val isOwnerOrAdmin = memberStatus is TdApi.ChatMemberStatusCreator || memberStatus is TdApi.ChatMemberStatusAdministrator
+
+        if (chat.type is TdApi.ChatTypeSupergroup) {
+            val sg = chat.type as TdApi.ChatTypeSupergroup
+
+            if (sg.isChannel) {
+                // Broadcast Channel: Must be Creator or Administrator with canPostMessages
+                val canPost = when (memberStatus) {
+                    is TdApi.ChatMemberStatusCreator -> true
+                    is TdApi.ChatMemberStatusAdministrator -> memberStatus.rights.canPostMessages
+                    else -> false
+                }
+                if (!canPost) {
+                    return PreflightResult.Failure(
+                        PreflightFailureReason.CHANNEL_NOT_ADMIN,
+                        "Your account lacks 'Post Messages' rights in this broadcast channel.",
+                        "Make your account an administrator with 'Post Messages' permission, or select a Group/Saved Messages."
+                    )
+                }
+            } else {
+                // Supergroup / Megagroup
+                when (memberStatus) {
+                    is TdApi.ChatMemberStatusBanned -> return PreflightResult.Failure(
+                        PreflightFailureReason.CHAT_RESTRICTED_OR_BANNED,
+                        "Your account is banned in this group.",
+                        "Choose a different group or Saved Messages."
+                    )
+                    is TdApi.ChatMemberStatusRestricted -> {
+                        if (!memberStatus.permissions.canSendDocuments &&
+                            !memberStatus.permissions.canSendPhotos &&
+                            !memberStatus.permissions.canSendVideos &&
+                            !memberStatus.permissions.canSendBasicMessages
+                        ) {
+                            return PreflightResult.Failure(
+                                PreflightFailureReason.NO_SEND_MEDIA_PERMISSION,
+                                "Your account is restricted from sending media/documents in this group.",
+                                "Ask an administrator to lift member restrictions on your account."
+                            )
+                        }
+                    }
+                    else -> Unit
+                }
+
+                // If not creator/admin, check default member permissions
+                if (!isOwnerOrAdmin) {
+                    val canSend = chat.permissions.canSendDocuments ||
+                        chat.permissions.canSendPhotos ||
+                        chat.permissions.canSendVideos ||
+                        chat.permissions.canSendBasicMessages
+                    if (!canSend) {
+                        return PreflightResult.Failure(
+                            PreflightFailureReason.NO_SEND_MEDIA_PERMISSION,
+                            "Sending documents and media is disabled for regular members in this group.",
+                            "Enable 'Send Documents' or 'Send Media' in group permissions or promote your account to administrator."
+                        )
+                    }
+                }
+
+                if (needCreateTopics) {
+                    val canManageTopics = memberStatus is TdApi.ChatMemberStatusCreator ||
+                        (memberStatus is TdApi.ChatMemberStatusAdministrator && memberStatus.rights.canManageTopics)
+                    val canCreateTopics = canManageTopics || chat.permissions.canCreateTopics
+                    if (!canCreateTopics) {
+                        return PreflightResult.Failure(
+                            PreflightFailureReason.FORUM_TOPICS_NOT_ALLOWED,
+                            "Your account lacks permission to create forum topics in this group.",
+                            "Enable 'Create Topics' in group permissions or grant 'Manage Topics' admin rights."
+                        )
+                    }
+                }
+            }
+        } else if (chat.type is TdApi.ChatTypeBasicGroup) {
+            when (memberStatus) {
+                is TdApi.ChatMemberStatusBanned -> return PreflightResult.Failure(
+                    PreflightFailureReason.CHAT_RESTRICTED_OR_BANNED,
+                    "Your account is banned in this group.",
+                    "Choose a different group or Saved Messages."
+                )
+                is TdApi.ChatMemberStatusRestricted -> {
+                    if (!memberStatus.permissions.canSendDocuments &&
+                        !memberStatus.permissions.canSendPhotos &&
+                        !memberStatus.permissions.canSendVideos &&
+                        !memberStatus.permissions.canSendBasicMessages
+                    ) {
+                        return PreflightResult.Failure(
+                            PreflightFailureReason.NO_SEND_MEDIA_PERMISSION,
+                            "Your account is restricted from sending media in this group.",
+                            "Ask a group admin to lift restrictions."
+                        )
+                    }
+                }
+                else -> Unit
+            }
+            // In basic groups, creators, admins, and normal members can send media freely
+        }
+
+        return PreflightResult.Success
+    }
+
+    /**
+     * Resolves a chat target by query string:
+     * - "Saved Messages" or empty -> self chat
+     * - Numeric ID (e.g. -100...) -> chat lookup
+     * - @username or t.me/username -> search public chat
+     * - Invite link -> validate and join if needed
+     */
+    open suspend fun resolveChatByQuery(query: String): AppResult<TelegramDriveChannel> {
+        val trimmed = query.trim()
+        if (trimmed.isBlank() || trimmed.equals("Saved Messages", ignoreCase = true) || trimmed.equals("me", ignoreCase = true)) {
+            return when (val savedRes = getSavedMessagesChatId()) {
+                is AppResult.Success -> {
+                    when (val chatRes = clientManager.executeSuspend(TdApi.GetChat(savedRes.data))) {
+                        is AppResult.Success -> AppResult.Success(
+                            TelegramDriveChannel(
+                                chatId = chatRes.data.id,
+                                title = "Saved Messages",
+                                isChannel = false,
+                                isForum = false,
+                                unreadCount = 0
+                            )
+                        )
+                        else -> AppResult.Success(
+                            TelegramDriveChannel(
+                                chatId = savedRes.data,
+                                title = "Saved Messages",
+                                isChannel = false,
+                                isForum = false,
+                                unreadCount = 0
+                            )
+                        )
+                    }
+                }
+                is AppResult.Error -> savedRes
+                else -> AppResult.Error(IllegalStateException("Failed to resolve Saved Messages"))
+            }
+        }
+
+        // 1. If numeric (Chat ID)
+        val parsedId = trimmed.toLongOrNull()
+        if (parsedId != null) {
+            val resolvedId = checkAndResolveMigration(parsedId)
+            return when (val chatRes = clientManager.executeSuspend(TdApi.GetChat(resolvedId))) {
+                is AppResult.Success -> {
+                    val c = chatRes.data
+                    val isChan = (c.type as? TdApi.ChatTypeSupergroup)?.isChannel ?: false
+                    AppResult.Success(
+                        TelegramDriveChannel(
+                            chatId = c.id,
+                            title = c.title,
+                            isChannel = isChan,
+                            isForum = c.viewAsTopics,
+                            unreadCount = c.unreadCount
+                        )
+                    )
+                }
+                is AppResult.Error -> AppResult.Error(chatRes.exception, "Chat ID $parsedId not found: ${chatRes.message}")
+                else -> AppResult.Error(IllegalStateException("Unknown response for chat ID $parsedId"))
+            }
+        }
+
+        // 2. If username (@username or t.me/username)
+        val cleanUsername = trimmed
+            .removePrefix("https://t.me/")
+            .removePrefix("http://t.me/")
+            .removePrefix("t.me/")
+            .removePrefix("@")
+            .trim('/')
+
+        if (!cleanUsername.startsWith("+") && !cleanUsername.contains("joinchat") && cleanUsername.matches(Regex("[a-zA-Z0-9_]{4,}"))) {
+            return when (val searchRes = clientManager.executeSuspend(TdApi.SearchPublicChat(cleanUsername))) {
+                is AppResult.Success -> {
+                    val c = searchRes.data
+                    val isChan = (c.type as? TdApi.ChatTypeSupergroup)?.isChannel ?: false
+                    AppResult.Success(
+                        TelegramDriveChannel(
+                            chatId = c.id,
+                            title = c.title,
+                            isChannel = isChan,
+                            isForum = c.viewAsTopics,
+                            unreadCount = c.unreadCount
+                        )
+                    )
+                }
+                is AppResult.Error -> AppResult.Error(searchRes.exception, "Public chat @$cleanUsername not found: ${searchRes.message}")
+                else -> AppResult.Error(IllegalStateException("Unknown response searching @$cleanUsername"))
+            }
+        }
+
+        // 3. If invite link
+        if (trimmed.contains("t.me/+") || trimmed.contains("joinchat") || trimmed.contains("t.me/joinchat")) {
+            return when (val inviteRes = clientManager.executeSuspend(TdApi.CheckChatInviteLink(trimmed))) {
+                is AppResult.Success -> {
+                    val info = inviteRes.data
+                    if (info.chatId != 0L) {
+                        val resolvedId = checkAndResolveMigration(info.chatId)
+                        when (val chatRes = clientManager.executeSuspend(TdApi.GetChat(resolvedId))) {
+                            is AppResult.Success -> {
+                                val c = chatRes.data
+                                val isChan = (c.type as? TdApi.ChatTypeSupergroup)?.isChannel ?: false
+                                return AppResult.Success(
+                                    TelegramDriveChannel(
+                                        chatId = c.id,
+                                        title = c.title,
+                                        isChannel = isChan,
+                                        isForum = c.viewAsTopics,
+                                        unreadCount = c.unreadCount
+                                    )
+                                )
+                            }
+                            else -> Unit
+                        }
+                    }
+                    // Try joining if not yet a member
+                    when (val joinRes = clientManager.executeSuspend(TdApi.JoinChatByInviteLink(trimmed))) {
+                        is AppResult.Success -> {
+                            val c = joinRes.data
+                            val isChan = (c.type as? TdApi.ChatTypeSupergroup)?.isChannel ?: false
+                            AppResult.Success(
+                                TelegramDriveChannel(
+                                    chatId = c.id,
+                                    title = c.title,
+                                    isChannel = isChan,
+                                    isForum = c.viewAsTopics,
+                                    unreadCount = c.unreadCount
+                                )
+                            )
+                        }
+                        is AppResult.Error -> AppResult.Error(joinRes.exception, "Failed to join via invite link: ${joinRes.message}")
+                        else -> AppResult.Error(IllegalStateException("Unknown response joining invite link"))
+                    }
+                }
+                is AppResult.Error -> AppResult.Error(inviteRes.exception, "Invalid invite link: ${inviteRes.message}")
+                else -> AppResult.Error(IllegalStateException("Unknown response validating invite link"))
+            }
+        }
+
+        return AppResult.Error(IllegalArgumentException("Invalid chat target: '$query'. Enter a @username, invite link, chat ID, or 'Saved Messages'."))
+    }
+
+    /**
      * Resolves a forum topic ID by name in a supergroup.
      */
     open suspend fun resolveTopicThreadId(chatId: Long, topicName: String): AppResult<Long?> {
-        val cached = topicCacheDao.getTopic(topicName, chatId.toString())
+        val targetChatId = checkAndResolveMigration(chatId)
+        val cached = topicCacheDao.getTopic(topicName, targetChatId.toString())
+            ?: topicCacheDao.getTopic(topicName, chatId.toString())
         if (cached != null) {
             return AppResult.Success(cached.messageThreadId)
         }
 
         val topicsResult = clientManager.executeSuspend(
             TdApi.GetForumTopics(
-                chatId,
-                topicName,
+                targetChatId,
+                "",
                 0,
                 0L,
                 0,
-                20
+                100
             )
         )
 
         return when (topicsResult) {
             is AppResult.Success -> {
-                val matched = topicsResult.data.topics.firstOrNull {
-                    it.info.name.equals(topicName, ignoreCase = true)
+                val cleanQuery = topicName.trim().lowercase()
+                val alphanumericQuery = cleanQuery.replace(Regex("[^a-zA-Z0-9]"), "")
+                val matched = topicsResult.data.topics.firstOrNull { topic ->
+                    val name = topic.info.name.trim().lowercase()
+                    val alphanumericName = name.replace(Regex("[^a-zA-Z0-9]"), "")
+                    name == cleanQuery ||
+                    (alphanumericQuery.isNotEmpty() && alphanumericName == alphanumericQuery) ||
+                    name.contains(cleanQuery) ||
+                    (cleanQuery.length >= 4 && cleanQuery.contains(name))
                 }
                 val threadId = matched?.info?.forumTopicId?.toLong()
                 if (threadId != null) {
@@ -582,7 +1008,7 @@ open class TdlibChannelResolver @Inject constructor(
                             TopicCacheEntity(
                                 topicName = topicName,
                                 messageThreadId = threadId,
-                                supergroupId = chatId.toString()
+                                supergroupId = targetChatId.toString()
                             )
                         )
                     } catch (e: Exception) {
@@ -598,23 +1024,58 @@ open class TdlibChannelResolver @Inject constructor(
 
     /**
      * Resolves a forum topic ID by name in a supergroup, or creates a new topic if missing.
+     * Ensures forum mode is toggled on the supergroup and never silently swallows creation errors.
      */
     open suspend fun getOrCreateTopic(chatId: Long, topicName: String): AppResult<Long?> {
         if (topicName.isBlank() || topicName.equals("General", ignoreCase = true)) {
             return AppResult.Success(null)
         }
 
-        when (val res = resolveTopicThreadId(chatId, topicName)) {
+        val targetChatId = checkAndResolveMigration(chatId)
+
+        // 1. Check local cache and remote topics
+        when (val res = resolveTopicThreadId(targetChatId, topicName)) {
             is AppResult.Success -> {
                 if (res.data != null) return AppResult.Success(res.data)
             }
             else -> Unit
         }
 
-        // Create new forum topic in supergroup
-        StructuredLogger.i("TdlibChannelResolver", "Creating forum topic '$topicName' in chatId=$chatId")
+        // 2. Ensure supergroup has forum mode enabled
+        var effectiveChatId = targetChatId
+        val chatRes = clientManager.executeSuspend(TdApi.GetChat(targetChatId))
+        if (chatRes is AppResult.Success) {
+            val chat = chatRes.data
+            if (chat.type is TdApi.ChatTypeBasicGroup) {
+                val upgradeRes = clientManager.executeSuspend(TdApi.UpgradeBasicGroupChatToSupergroupChat(targetChatId))
+                if (upgradeRes is AppResult.Success) {
+                    effectiveChatId = upgradeRes.data.id
+                    val sgType = upgradeRes.data.type as? TdApi.ChatTypeSupergroup
+                    if (sgType != null) {
+                        try {
+                            clientManager.executeSuspend(TdApi.ToggleSupergroupIsForum(sgType.supergroupId, true, false))
+                        } catch (e: Exception) {
+                            StructuredLogger.w("TdlibChannelResolver", "ToggleSupergroupIsForum on upgraded: ${e.message}")
+                        }
+                    }
+                }
+            } else if (chat.type is TdApi.ChatTypeSupergroup) {
+                val sg = chat.type as TdApi.ChatTypeSupergroup
+                if (!chat.viewAsTopics && !sg.isChannel) {
+                    try {
+                        clientManager.executeSuspend(TdApi.ToggleSupergroupIsForum(sg.supergroupId, true, false))
+                        StructuredLogger.i("TdlibChannelResolver", "Enabled forum mode on supergroup ${sg.supergroupId}")
+                    } catch (e: Exception) {
+                        StructuredLogger.w("TdlibChannelResolver", "ToggleSupergroupIsForum: ${e.message}")
+                    }
+                }
+            }
+        }
+
+        // 3. Create new forum topic in supergroup
+        StructuredLogger.i("TdlibChannelResolver", "Creating forum topic '$topicName' in chatId=$effectiveChatId")
         val createQuery = TdApi.CreateForumTopic(
-            chatId,
+            effectiveChatId,
             topicName,
             false, // isNameImplicit
             TdApi.ForumTopicIcon(0x6FB9F0, 0L)
@@ -638,11 +1099,214 @@ open class TdlibChannelResolver @Inject constructor(
                 AppResult.Success(topicId)
             }
             is AppResult.Error -> {
-                StructuredLogger.w("TdlibChannelResolver", "Could not create topic '$topicName': ${createRes.message}, falling back to general")
-                AppResult.Success(null)
+                StructuredLogger.e("TdlibChannelResolver", "Could not create topic '$topicName': ${createRes.message}")
+                AppResult.Error(createRes.exception, "Failed to create topic '$topicName': ${createRes.message}")
             }
-            else -> AppResult.Success(null)
+            else -> AppResult.Error(IllegalStateException("Unknown response when creating topic '$topicName'"))
         }
+    }
+
+    /**
+     * Automatically reconciles files already backed up to a Telegram chat:
+     * - Paging through chat history (per topic for forum groups)
+     * - Parsing machine-readable 'tv:v1:<sha256-first-32>:<size>' tags
+     * - Fallback: matching original filename and file size as 'probable'
+     * - Updating uploads table and marking local files as uploaded
+     */
+    open suspend fun reconcileChatHistory(
+        chatId: Long,
+        onProgress: ((scanned: Int, matched: Int) -> Unit)? = null
+    ): AppResult<ReconcileResult> {
+        val chatRes = clientManager.executeSuspend(TdApi.GetChat(chatId))
+        val chat = when (chatRes) {
+            is AppResult.Success -> chatRes.data
+            is AppResult.Error -> return AppResult.Error(chatRes.exception, "Cannot load chat for reconciliation: ${chatRes.message}")
+            else -> return AppResult.Error(IllegalStateException("Failed to load chat $chatId"))
+        }
+
+        var scannedCount = 0
+        var matchedCount = 0
+        var probableCount = 0
+        var newlyMarkedUploaded = 0
+
+        val messageBatches = mutableListOf<Pair<Long?, List<TdApi.Message>>>()
+
+        if (chat.viewAsTopics) {
+            // Forum supergroup: fetch topics and page history per topic
+            val topicsRes = clientManager.executeSuspend(TdApi.GetForumTopics(chatId, "", 0, 0, 0, 100))
+            val topicIds = mutableListOf<Long>()
+            if (topicsRes is AppResult.Success) {
+                for (topic in topicsRes.data.topics) {
+                    topicIds.add(topic.info.forumTopicId.toLong())
+                }
+            }
+            topicIds.add(0L) // Include general thread
+
+            for (tId in topicIds.distinct()) {
+                var fromMsgId = 0L
+                var keepFetching = true
+                var topicMsgCount = 0
+
+                while (keepFetching && topicMsgCount < 500) {
+                    val threadHistoryRes = if (tId != 0L) {
+                        clientManager.executeSuspend(
+                            TdApi.GetMessageThreadHistory(chatId, tId, fromMsgId, 0, 100)
+                        )
+                    } else {
+                        clientManager.executeSuspend(
+                            TdApi.GetChatHistory(chatId, fromMsgId, 0, 100, false)
+                        )
+                    }
+
+                    if (threadHistoryRes is AppResult.Success && threadHistoryRes.data.messages.isNotEmpty()) {
+                        val msgs = threadHistoryRes.data.messages
+                        messageBatches.add((if (tId != 0L) tId else null) to msgs.toList())
+                        topicMsgCount += msgs.size
+                        fromMsgId = msgs.last().id
+                        if (msgs.size < 100) {
+                            keepFetching = false
+                        }
+                    } else {
+                        keepFetching = false
+                    }
+                }
+            }
+        } else {
+            // Channel, Saved Messages, or regular group
+            var fromMsgId = 0L
+            var keepFetching = true
+            var totalMsgs = 0
+
+            while (keepFetching && totalMsgs < 1000) {
+                val histRes = clientManager.executeSuspend(
+                    TdApi.GetChatHistory(chatId, fromMsgId, 0, 100, false)
+                )
+                if (histRes is AppResult.Success && histRes.data.messages.isNotEmpty()) {
+                    val msgs = histRes.data.messages
+                    messageBatches.add(null to msgs.toList())
+                    totalMsgs += msgs.size
+                    fromMsgId = msgs.last().id
+                    if (msgs.size < 100) {
+                        keepFetching = false
+                    }
+                } else {
+                    keepFetching = false
+                }
+            }
+        }
+
+        // Reconcile each message
+        for ((batchTopicId, batchMsgs) in messageBatches) {
+            for (msg in batchMsgs) {
+                scannedCount++
+                var captionText: String? = null
+                var docFileName: String? = null
+                var docFileSize: Long = 0L
+                var fileUniqueId: String? = null
+
+                when (val content = msg.content) {
+                    is TdApi.MessageDocument -> {
+                        captionText = content.caption?.text
+                        docFileName = content.document?.fileName
+                        docFileSize = content.document?.document?.size ?: 0L
+                        fileUniqueId = content.document?.document?.remote?.uniqueId
+                    }
+                    is TdApi.MessagePhoto -> {
+                        captionText = content.caption?.text
+                        val largest = content.photo?.sizes?.maxByOrNull { it.photo?.size ?: 0 }
+                        docFileSize = largest?.photo?.size?.toLong() ?: 0L
+                        fileUniqueId = largest?.photo?.remote?.uniqueId
+                    }
+                    is TdApi.MessageVideo -> {
+                        captionText = content.caption?.text
+                        docFileName = content.video?.fileName
+                        docFileSize = content.video?.video?.size ?: 0L
+                        fileUniqueId = content.video?.video?.remote?.uniqueId
+                    }
+                    is TdApi.MessageText -> {
+                        captionText = content.text?.text
+                    }
+                    else -> Unit
+                }
+
+                // 1. Try exact machine tag match
+                val tag = CaptionBuilder.parseMachineTag(captionText)
+                if (tag != null) {
+                    val matched = mediaFileDao.findBySha256PrefixAndSize(tag.sha256Prefix, tag.sizeBytes)
+                    if (matched != null) {
+                        matchedCount++
+                        val uploadedAt = if (msg.date > 0) msg.date * 1000L else System.currentTimeMillis()
+                        if (!matched.isUploaded) {
+                            newlyMarkedUploaded++
+                            mediaFileDao.markUploaded(matched.id, uploadedAt, msg.id, fileUniqueId)
+                        }
+                        uploadDao.upsert(
+                            UploadEntity(
+                                fileKey = matched.id,
+                                sha256 = matched.sha256Hash,
+                                size = matched.fileSizeBytes,
+                                mime = matched.mimeType,
+                                localId = matched.id,
+                                chatId = chatId,
+                                topicId = batchTopicId,
+                                messageId = msg.id,
+                                remoteFileUniqueId = fileUniqueId,
+                                status = "uploaded",
+                                isProbableMatch = false,
+                                uploadedAt = uploadedAt
+                            )
+                        )
+                        onProgress?.invoke(scannedCount, matchedCount)
+                        continue
+                    }
+                }
+
+                // 2. Fallback: match by filename + size for older untagged uploads
+                if (!docFileName.isNullOrBlank() && docFileSize > 0L) {
+                    val matched = mediaFileDao.findByFileNameAndSize(docFileName, docFileSize)
+                    if (matched != null) {
+                        probableCount++
+                        val uploadedAt = if (msg.date > 0) msg.date * 1000L else System.currentTimeMillis()
+                        if (!matched.isUploaded) {
+                            newlyMarkedUploaded++
+                            mediaFileDao.markUploaded(matched.id, uploadedAt, msg.id, fileUniqueId)
+                        }
+                        uploadDao.upsert(
+                            UploadEntity(
+                                fileKey = matched.id,
+                                sha256 = matched.sha256Hash,
+                                size = matched.fileSizeBytes,
+                                mime = matched.mimeType,
+                                localId = matched.id,
+                                chatId = chatId,
+                                topicId = batchTopicId,
+                                messageId = msg.id,
+                                remoteFileUniqueId = fileUniqueId,
+                                status = "uploaded",
+                                isProbableMatch = true,
+                                uploadedAt = uploadedAt
+                            )
+                        )
+                    }
+                }
+
+                onProgress?.invoke(scannedCount, matchedCount + probableCount)
+            }
+        }
+
+        StructuredLogger.i(
+            "TdlibChannelResolver",
+            "Reconcile complete for chat $chatId: scanned $scannedCount messages, matched $matchedCount exact, $probableCount probable, newly marked $newlyMarkedUploaded"
+        )
+
+        return AppResult.Success(
+            ReconcileResult(
+                scannedMessages = scannedCount,
+                matchedFiles = matchedCount,
+                probableMatches = probableCount,
+                newlyMarkedUploaded = newlyMarkedUploaded
+            )
+        )
     }
 
     /**

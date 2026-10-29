@@ -9,6 +9,7 @@ import androidx.documentfile.provider.DocumentFile
 import com.televault.core.common.util.StructuredLogger
 import com.televault.core.data.database.dao.FolderDao
 import com.televault.core.data.database.dao.MediaFileDao
+import com.televault.core.data.database.dao.QueueDao
 import com.televault.core.data.database.entity.FolderEntity
 import com.televault.core.data.database.entity.MediaFileEntity
 import com.televault.core.media.metadata.ExifMetadataExtractor
@@ -24,7 +25,8 @@ import javax.inject.Singleton
 class MediaScanner @Inject constructor(
     @ApplicationContext private val context: Context,
     private val mediaFileDao: MediaFileDao,
-    private val folderDao: FolderDao
+    private val folderDao: FolderDao,
+    private val queueDao: QueueDao
 ) {
 
     /**
@@ -91,7 +93,25 @@ class MediaScanner @Inject constructor(
     ): MediaFileEntity? {
         if (sizeBytes <= 0) return null
 
-        // Open stream and calculate streaming SHA-256
+        val uriString = uri.toString()
+
+        // 1. Fast path: check if this URI is already recorded in the database
+        val existingByUri = mediaFileDao.getByUri(uriString)
+        if (existingByUri != null) {
+            if (existingByUri.isUploaded) {
+                return null // Already uploaded, nothing to do
+            }
+            // File exists in DB but is not uploaded yet.
+            // Check if it is already actively in the upload queue (PENDING or UPLOADING)
+            val activeInQueue = queueDao.countActiveByMediaFileId(existingByUri.id)
+            if (activeInQueue > 0) {
+                return null // Already pending or uploading
+            }
+            // File needs to be queued for backup!
+            return existingByUri
+        }
+
+        // 2. Open stream and calculate streaming SHA-256 for newly seen URI
         val sha256 = try {
             context.contentResolver.openInputStream(uri)?.use { stream ->
                 FileHashUtil.computeSha256(stream)
@@ -101,23 +121,44 @@ class MediaScanner @Inject constructor(
             null
         } ?: return null
 
-        // Deduplication: check if this SHA-256 has already been indexed or uploaded
+        // 3. Deduplication: check if this SHA-256 has already been indexed
         val existing = mediaFileDao.findBySha256(sha256)
         if (existing != null) {
-            StructuredLogger.d("MediaScanner", "Skipping duplicate file: $fileName (Matches hash ${sha256.take(8)})")
-            return null
+            if (existing.isUploaded) {
+                StructuredLogger.d("MediaScanner", "Skipping duplicate uploaded file: $fileName (Matches hash ${sha256.take(8)})")
+                // Update URI if file was moved or renamed
+                if (existing.uri != uriString) {
+                    mediaFileDao.upsert(existing.copy(uri = uriString, relativePath = relativePath, fileName = fileName))
+                }
+                return null
+            }
+
+            // Existing record is not uploaded yet
+            val updated = if (existing.uri != uriString) {
+                existing.copy(uri = uriString, relativePath = relativePath, fileName = fileName).also {
+                    mediaFileDao.upsert(it)
+                }
+            } else {
+                existing
+            }
+
+            val activeInQueue = queueDao.countActiveByMediaFileId(updated.id)
+            if (activeInQueue > 0) {
+                return null
+            }
+            return updated
         }
 
-        // Extract metadata
+        // 4. Truly new file: extract metadata and store in database
         val metadata = ExifMetadataExtractor.extract(
-            inputStreamProvider = { context.contentResolver.openInputStream(uri)!! },
+            inputStreamProvider = { context.contentResolver.openInputStream(uri) ?: throw IllegalStateException("Cannot open stream") },
             fileName = fileName,
             fallbackMtimeEpochMs = dateModifiedMs
         )
 
         val entity = MediaFileEntity(
             id = UUID.randomUUID().toString(),
-            uri = uri.toString(),
+            uri = uriString,
             relativePath = relativePath,
             fileName = fileName,
             fileSizeBytes = sizeBytes,
@@ -158,46 +199,50 @@ class MediaScanner @Inject constructor(
             }
         )
 
-        val cursor = context.contentResolver.query(
-            collection,
-            projection,
-            null,
-            null,
-            "${MediaStore.MediaColumns.DATE_MODIFIED} DESC"
-        )
+        try {
+            val cursor = context.contentResolver.query(
+                collection,
+                projection,
+                null,
+                null,
+                "${MediaStore.MediaColumns.DATE_MODIFIED} DESC"
+            )
 
-        cursor?.use { c ->
-            val idCol = c.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
-            val nameCol = c.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
-            val sizeCol = c.getColumnIndexOrThrow(MediaStore.MediaColumns.SIZE)
-            val mimeCol = c.getColumnIndexOrThrow(MediaStore.MediaColumns.MIME_TYPE)
-            val mtimeCol = c.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_MODIFIED)
-            val pathCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                c.getColumnIndex(MediaStore.MediaColumns.RELATIVE_PATH)
-            } else {
-                c.getColumnIndex(MediaStore.MediaColumns.DATA)
-            }
+            cursor?.use { c ->
+                val idCol = c.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
+                val nameCol = c.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
+                val sizeCol = c.getColumnIndexOrThrow(MediaStore.MediaColumns.SIZE)
+                val mimeCol = c.getColumnIndexOrThrow(MediaStore.MediaColumns.MIME_TYPE)
+                val mtimeCol = c.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_MODIFIED)
+                val pathCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    c.getColumnIndex(MediaStore.MediaColumns.RELATIVE_PATH)
+                } else {
+                    c.getColumnIndex(MediaStore.MediaColumns.DATA)
+                }
 
-            while (c.moveToNext()) {
-                val id = c.getLong(idCol)
-                val name = c.getString(nameCol) ?: "unnamed"
-                val size = c.getLong(sizeCol)
-                val mime = c.getString(mimeCol) ?: if (isImage) "image/jpeg" else "video/mp4"
-                val mtimeSec = c.getLong(mtimeCol)
-                val relPath = if (pathCol != -1) c.getString(pathCol) ?: name else name
-                val contentUri = ContentUris.withAppendedId(collection, id)
+                while (c.moveToNext()) {
+                    val id = c.getLong(idCol)
+                    val name = c.getString(nameCol) ?: "unnamed"
+                    val size = c.getLong(sizeCol)
+                    val mime = c.getString(mimeCol) ?: if (isImage) "image/jpeg" else "video/mp4"
+                    val mtimeSec = c.getLong(mtimeCol)
+                    val relPath = if (pathCol != -1) c.getString(pathCol) ?: name else name
+                    val contentUri = ContentUris.withAppendedId(collection, id)
 
-                items.add(
-                    DiscoveredItem(
-                        uri = contentUri,
-                        name = name,
-                        relativePath = relPath,
-                        size = size,
-                        mimeType = mime,
-                        dateModifiedMs = mtimeSec * 1000L
+                    items.add(
+                        DiscoveredItem(
+                            uri = contentUri,
+                            name = name,
+                            relativePath = relPath,
+                            size = size,
+                            mimeType = mime,
+                            dateModifiedMs = mtimeSec * 1000L
+                        )
                     )
-                )
+                }
             }
+        } catch (e: Exception) {
+            StructuredLogger.e("MediaScanner", "Error querying MediaStore collection $collection: ${e.message}", e)
         }
         return items
     }

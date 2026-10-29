@@ -40,7 +40,10 @@ data class SettingsUiState(
     val isBatteryOptimizationIgnored: Boolean = true,
     val hasConfiguredSession: Boolean = false,
     val isSessionConnecting: Boolean = false,
-    val availableBots: List<BotEntity> = emptyList()
+    val availableBots: List<BotEntity> = emptyList(),
+    val userChannels: List<com.televault.core.telegram.tdlib.TelegramDriveChannel> = emptyList(),
+    val linkErrorWithFix: Pair<String, String>? = null,
+    val isReconciling: Boolean = false
 )
 
 private data class DynamicSettingsState(
@@ -48,7 +51,10 @@ private data class DynamicSettingsState(
     val authState: TdLibAuthState = TdLibAuthState.Uninitialized,
     val tdLibError: String? = null,
     val isTdLibBusy: Boolean = false,
-    val channelActionStatus: String? = null
+    val channelActionStatus: String? = null,
+    val userChannels: List<com.televault.core.telegram.tdlib.TelegramDriveChannel> = emptyList(),
+    val linkErrorWithFix: Pair<String, String>? = null,
+    val isReconciling: Boolean = false
 )
 
 @HiltViewModel
@@ -104,10 +110,14 @@ class SettingsViewModel @Inject constructor(
     private val _tdLibError = MutableStateFlow<String?>(null)
     private val _isTdLibBusy = MutableStateFlow(false)
     private val _channelActionStatus = MutableStateFlow<String?>(null)
+    private val _userChannels = MutableStateFlow<List<com.televault.core.telegram.tdlib.TelegramDriveChannel>>(emptyList())
+    private val _linkErrorWithFix = MutableStateFlow<Pair<String, String>?>(null)
+    private val _isReconciling = MutableStateFlow(false)
 
     init {
         viewModelScope.launch {
             tdLibClientManager.autoConnectIfConfigured()
+            tdLibAuthManager.refreshAuthState()
         }
 
         viewModelScope.launch {
@@ -124,23 +134,31 @@ class SettingsViewModel @Inject constructor(
                             else -> Unit
                         }
                     }
+                    loadUserChannels()
                 }
             }
         }
     }
 
     private val dynamicStateFlow: StateFlow<DynamicSettingsState> = combine(
-        combine(_exportedLogs, tdLibAuthManager.authState) { logs, auth -> Pair(logs, auth) },
-        combine(_tdLibError, _isTdLibBusy, _channelActionStatus) { err, busy, chan -> Triple(err, busy, chan) }
-    ) { (logs, auth), (err, busy, chan) ->
+        combine(_exportedLogs, tdLibAuthManager.authState, _userChannels) { logs, auth, channels -> Triple(logs, auth, channels) },
+        combine(_tdLibError, _isTdLibBusy, _channelActionStatus, _linkErrorWithFix, _isReconciling) { err, busy, chan, linkErr, recon ->
+            FiveTuple(err, busy, chan, linkErr, recon)
+        }
+    ) { (logs, auth, channels), (err, busy, chan, linkErr, recon) ->
         DynamicSettingsState(
             exportedLogs = logs,
             authState = auth,
             tdLibError = err ?: if (auth is TdLibAuthState.Error) auth.message else null,
             isTdLibBusy = busy,
-            channelActionStatus = chan
+            channelActionStatus = chan,
+            userChannels = channels,
+            linkErrorWithFix = linkErr,
+            isReconciling = recon
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), DynamicSettingsState())
+
+    private data class FiveTuple<A, B, C, D, E>(val a: A, val b: B, val c: C, val d: D, val e: E)
 
     val uiState: StateFlow<SettingsUiState> = combine(
         preferencesDataSource.preferencesFlow,
@@ -170,8 +188,10 @@ class SettingsViewModel @Inject constructor(
             hideDeviceId = prefs.hideDeviceId
         )
 
+        val isUserAccount = prefs.activeConnectionMode.equals("USER_ACCOUNT", ignoreCase = true) ||
+                prefs.activeConnectionMode.equals("MTPROTO_USER", ignoreCase = true)
         val hasConfigured = prefs.telegramApiId != 0 && prefs.telegramApiHash.isNotBlank()
-        val isConnecting = hasConfigured && (dyn.authState is TdLibAuthState.Uninitialized || dyn.authState is TdLibAuthState.AwaitingParameters)
+        val isConnecting = isUserAccount && hasConfigured && (dyn.authState is TdLibAuthState.Uninitialized || dyn.authState is TdLibAuthState.AwaitingParameters)
 
         SettingsUiState(
             preferences = prefs,
@@ -184,7 +204,10 @@ class SettingsViewModel @Inject constructor(
             isBatteryOptimizationIgnored = batteryIgnored,
             hasConfiguredSession = hasConfigured,
             isSessionConnecting = isConnecting,
-            availableBots = bots
+            availableBots = bots,
+            userChannels = dyn.userChannels,
+            linkErrorWithFix = dyn.linkErrorWithFix,
+            isReconciling = dyn.isReconciling
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), SettingsUiState())
 
@@ -194,6 +217,10 @@ class SettingsViewModel @Inject constructor(
     fun setActiveConnectionMode(mode: String) {
         viewModelScope.launch {
             preferencesDataSource.setActiveConnectionMode(mode)
+            if (mode.equals("USER_ACCOUNT", ignoreCase = true) || mode.equals("MTPROTO_USER", ignoreCase = true)) {
+                tdLibClientManager.autoConnectIfConfigured()
+                tdLibAuthManager.refreshAuthState()
+            }
         }
     }
 
@@ -309,6 +336,118 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
+    fun loadUserChannels() {
+        viewModelScope.launch(ioDispatcher) {
+            when (val res = channelResolver.getUserChannels(100)) {
+                is AppResult.Success -> _userChannels.value = res.data
+                else -> Unit
+            }
+        }
+    }
+
+    fun linkExistingChat(targetQuery: String, onComplete: ((Boolean) -> Unit)? = null) {
+        if (targetQuery.isBlank()) {
+            _channelActionStatus.value = "Please enter a valid @username, chat ID, or invite link."
+            return
+        }
+        _isTdLibBusy.value = true
+        _linkErrorWithFix.value = null
+        _channelActionStatus.value = "Resolving target chat..."
+
+        viewModelScope.launch(ioDispatcher) {
+            when (val resolvedRes = channelResolver.resolveChatByQuery(targetQuery.trim())) {
+                is AppResult.Success -> {
+                    val channel = resolvedRes.data
+                    // Run Preflight Check
+                    when (val preflight = channelResolver.verifyWriteAccess(channel.chatId, needCreateTopics = channel.isForum)) {
+                        is com.televault.core.telegram.tdlib.PreflightResult.Failure -> {
+                            _isTdLibBusy.value = false
+                            _linkErrorWithFix.value = Pair(preflight.userMessage, preflight.fixAction)
+                            _channelActionStatus.value = "Cannot link chat: ${preflight.userMessage}"
+                            onComplete?.invoke(false)
+                            return@launch
+                        }
+                        com.televault.core.telegram.tdlib.PreflightResult.Success -> Unit
+                    }
+
+                    // Map target type
+                    val type = when {
+                        channel.chatId == (channelResolver.getSavedMessagesChatId() as? AppResult.Success)?.data -> "SAVED_MESSAGES"
+                        channel.isChannel -> "CHANNEL"
+                        channel.isForum -> "SUPERGROUP"
+                        else -> "GROUP"
+                    }
+
+                    preferencesDataSource.setMtprotoTargetChat(channel.chatId, channel.title)
+                    preferencesDataSource.setMtprotoTargetType(type)
+                    _channelActionStatus.value = "Linked to '${channel.title}'! Reconciling existing uploads..."
+
+                    // If forum, initialize rule topics
+                    if (channel.isForum) {
+                        try {
+                            channelResolver.createRuleTopics(channel.chatId)
+                        } catch (e: Exception) {
+                            StructuredLogger.w("SettingsViewModel", "Topic init notice: ${e.message}")
+                        }
+                    }
+
+                    // Auto-reconcile history
+                    when (val recRes = channelResolver.reconcileChatHistory(channel.chatId)) {
+                        is AppResult.Success -> {
+                            val r = recRes.data
+                            _channelActionStatus.value = "Linked to '${channel.title}'. Scanned ${r.scannedMessages} messages: ${r.matchedFiles} exact matches, ${r.probableMatches} probable matches."
+                        }
+                        is AppResult.Error -> {
+                            _channelActionStatus.value = "Linked to '${channel.title}'. (Remote scan notice: ${recRes.message})"
+                        }
+                        else -> Unit
+                    }
+
+                    _isTdLibBusy.value = false
+                    onComplete?.invoke(true)
+                }
+                is AppResult.Error -> {
+                    _isTdLibBusy.value = false
+                    _channelActionStatus.value = "Could not resolve chat: ${resolvedRes.message}"
+                    onComplete?.invoke(false)
+                }
+                else -> {
+                    _isTdLibBusy.value = false
+                    onComplete?.invoke(false)
+                }
+            }
+        }
+    }
+
+    fun reconcileChatNow() {
+        val prefs = preferencesDataSource.currentPreferences
+        val chatId = prefs.mtprotoTargetChatId
+        if (chatId == 0L) {
+            _channelActionStatus.value = "Please link a chat or channel first before reconciling."
+            return
+        }
+        _isReconciling.value = true
+        _channelActionStatus.value = "Scanning Telegram chat history to reconcile uploads..."
+
+        viewModelScope.launch(ioDispatcher) {
+            when (val res = channelResolver.reconcileChatHistory(chatId)) {
+                is AppResult.Success -> {
+                    val r = res.data
+                    _channelActionStatus.value = "Reconciled! Scanned ${r.scannedMessages} messages: ${r.matchedFiles} exact matches, ${r.probableMatches} probable, ${r.newlyMarkedUploaded} newly indexed."
+                }
+                is AppResult.Error -> {
+                    _channelActionStatus.value = "Reconciliation error: ${res.message}"
+                }
+                else -> Unit
+            }
+            _isReconciling.value = false
+        }
+    }
+
+    fun dismissLinkError() {
+        _linkErrorWithFix.value = null
+    }
+
     fun createTeleVaultCloudChannel(
         title: String = "TeleVault Cloud (Channel)",
         description: String = "Encrypted personal media vault broadcast channel"
@@ -411,28 +550,42 @@ class SettingsViewModel @Inject constructor(
 
     fun createRuleTopics() {
         val prefs = preferencesDataSource.currentPreferences
-        val targetChatId = prefs.mtprotoTargetChatId
+        val targetChatId = if (prefs.mtprotoTargetChatId != 0L) {
+            prefs.mtprotoTargetChatId
+        } else {
+            prefs.supergroupChatId.toLongOrNull() ?: 0L
+        }
         if (targetChatId == 0L) {
             _channelActionStatus.value = "Please link a Supergroup or Group first to create topics."
             return
         }
         _isTdLibBusy.value = true
         viewModelScope.launch(ioDispatcher) {
-            when (val res = channelResolver.createRuleTopics(targetChatId)) {
-                is AppResult.Success -> {
-                    val topics = res.data
-                    _channelActionStatus.value = if (topics.isNotEmpty()) {
-                        "Created ${topics.size} rule topics: ${topics.joinToString(", ")}"
-                    } else {
-                        "Rule topics initialized and verified in group."
+            try {
+                val resolvedChatId = channelResolver.checkAndResolveMigration(targetChatId)
+                val finalChatId = if (resolvedChatId != 0L) resolvedChatId else targetChatId
+                if (finalChatId != targetChatId) {
+                    preferencesDataSource.setMtprotoTargetChat(finalChatId, prefs.mtprotoTargetTitle)
+                }
+                preferencesDataSource.setMtprotoTargetType("SUPERGROUP")
+
+                when (val res = channelResolver.createRuleTopics(finalChatId)) {
+                    is AppResult.Success -> {
+                        val topics = res.data
+                        _channelActionStatus.value = if (topics.isNotEmpty()) {
+                            "Created ${topics.size} rule topics: ${topics.joinToString(", ")}"
+                        } else {
+                            "Rule topics initialized and verified in group."
+                        }
                     }
+                    is AppResult.Error -> {
+                        _channelActionStatus.value = "Failed to initialize rule topics: ${res.message}"
+                    }
+                    else -> Unit
                 }
-                is AppResult.Error -> {
-                    _channelActionStatus.value = "Failed to initialize rule topics: ${res.message}"
-                }
-                else -> Unit
+            } finally {
+                _isTdLibBusy.value = false
             }
-            _isTdLibBusy.value = false
         }
     }
 

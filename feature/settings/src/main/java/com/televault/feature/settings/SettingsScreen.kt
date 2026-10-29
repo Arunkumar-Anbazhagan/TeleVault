@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -103,6 +104,9 @@ fun SettingsScreen(
     var showGroupConfirmDialog by remember { mutableStateOf(false) }
     var groupInviteUserIdInput by remember { mutableStateOf("") }
     var showTimeDialog by remember { mutableStateOf(false) }
+    var showLinkChatDialog by remember { mutableStateOf(false) }
+    var linkTargetInput by remember { mutableStateOf("") }
+    var channelSearchFilter by remember { mutableStateOf("") }
 
     Surface(
 
@@ -663,164 +667,274 @@ fun SettingsScreen(
                                     )
                                 }
 
-                                if (showTimeDialog) {
-                                    var dialogHour by remember(showTimeDialog) { mutableStateOf(prefs.scheduledBackupHour) }
-                                    var dialogMinute by remember(showTimeDialog) { mutableStateOf(prefs.scheduledBackupMinute) }
-
+                                // Dialog 4: Preflight Permission Failure Dialog with Fix Action
+                                if (uiState.linkErrorWithFix != null) {
+                                    val (errorMsg, fixAction) = uiState.linkErrorWithFix!!
                                     AlertDialog(
-                                        onDismissRequest = { showTimeDialog = false },
+                                        onDismissRequest = viewModel::dismissLinkError,
                                         title = {
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                Icon(Icons.Default.Schedule, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                                Spacer(modifier = Modifier.width(8.dp))
-                                                Text("Daily Backup Schedule")
-                                            }
+                                            Text("Preflight Permission Check Failed", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
                                         },
                                         text = {
                                             Column {
-                                                Text(
-                                                    "Set the time when TeleVault automatically scans and backs up your media every day:",
-                                                    style = MaterialTheme.typography.bodyMedium,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
-                                                Spacer(modifier = Modifier.height(16.dp))
-
-                                                Text("Quick Presets", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                                                Spacer(modifier = Modifier.height(6.dp))
-                                                Row(
-                                                    modifier = Modifier.fillMaxWidth(),
-                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                                ) {
-                                                    OutlinedButton(
-                                                        modifier = Modifier.weight(1f),
-                                                        onClick = { dialogHour = 0; dialogMinute = 0 }
-                                                    ) {
-                                                        Text("12:00 AM", style = MaterialTheme.typography.labelSmall)
-                                                    }
-                                                    OutlinedButton(
-                                                        modifier = Modifier.weight(1f),
-                                                        onClick = { dialogHour = 2; dialogMinute = 0 }
-                                                    ) {
-                                                        Text("02:00 AM", style = MaterialTheme.typography.labelSmall)
-                                                    }
-                                                    OutlinedButton(
-                                                        modifier = Modifier.weight(1f),
-                                                        onClick = { dialogHour = 4; dialogMinute = 0 }
-                                                    ) {
-                                                        Text("04:00 AM", style = MaterialTheme.typography.labelSmall)
-                                                    }
-                                                }
-
-                                                Spacer(modifier = Modifier.height(20.dp))
-                                                Text("Custom Time", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                                                Spacer(modifier = Modifier.height(8.dp))
-
-                                                val amPm = if (dialogHour < 12) "AM" else "PM"
-                                                val displayHour = when {
-                                                    dialogHour == 0 -> 12
-                                                    dialogHour > 12 -> dialogHour - 12
-                                                    else -> dialogHour
-                                                }
-
-                                                Row(
-                                                    modifier = Modifier.fillMaxWidth(),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.Center
-                                                ) {
-                                                    // Hour controls
-                                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                                        Text("Hour", style = MaterialTheme.typography.labelSmall)
-                                                        Spacer(modifier = Modifier.height(4.dp))
-                                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                                            OutlinedButton(
-                                                                onClick = {
-                                                                    dialogHour = if (dialogHour == 0) 23 else dialogHour - 1
-                                                                }
-                                                            ) {
-                                                                Text("-", fontWeight = FontWeight.Bold)
-                                                            }
-                                                            Spacer(modifier = Modifier.width(8.dp))
-                                                            Text(
-                                                                String.format("%02d", displayHour),
-                                                                style = MaterialTheme.typography.titleLarge,
-                                                                fontWeight = FontWeight.Bold
-                                                            )
-                                                            Spacer(modifier = Modifier.width(8.dp))
-                                                            OutlinedButton(
-                                                                onClick = {
-                                                                    dialogHour = if (dialogHour == 23) 0 else dialogHour + 1
-                                                                }
-                                                            ) {
-                                                                Text("+", fontWeight = FontWeight.Bold)
-                                                            }
-                                                        }
-                                                    }
-
-                                                    Spacer(modifier = Modifier.width(16.dp))
-                                                    Text(":", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-                                                    Spacer(modifier = Modifier.width(16.dp))
-
-                                                    // Minute controls
-                                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                                        Text("Minute", style = MaterialTheme.typography.labelSmall)
-                                                        Spacer(modifier = Modifier.height(4.dp))
-                                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                                            OutlinedButton(
-                                                                onClick = {
-                                                                    dialogMinute = (dialogMinute - 5 + 60) % 60
-                                                                }
-                                                            ) {
-                                                                Text("-", fontWeight = FontWeight.Bold)
-                                                            }
-                                                            Spacer(modifier = Modifier.width(8.dp))
-                                                            Text(
-                                                                String.format("%02d", dialogMinute),
-                                                                style = MaterialTheme.typography.titleLarge,
-                                                                fontWeight = FontWeight.Bold
-                                                            )
-                                                            Spacer(modifier = Modifier.width(8.dp))
-                                                            OutlinedButton(
-                                                                onClick = {
-                                                                    dialogMinute = (dialogMinute + 5) % 60
-                                                                }
-                                                            ) {
-                                                                Text("+", fontWeight = FontWeight.Bold)
-                                                            }
-                                                        }
-                                                    }
-
-                                                    Spacer(modifier = Modifier.width(16.dp))
-
-                                                    // AM/PM Toggle
-                                                    Button(
-                                                        onClick = {
-                                                            dialogHour = if (dialogHour < 12) dialogHour + 12 else dialogHour - 12
-                                                        }
-                                                    ) {
-                                                        Text(amPm, fontWeight = FontWeight.Bold)
-                                                    }
-                                                }
+                                                Text(errorMsg, style = MaterialTheme.typography.bodyMedium)
+                                                Spacer(modifier = Modifier.height(12.dp))
+                                                Text("How to Fix:", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                                                Spacer(modifier = Modifier.height(4.dp))
+                                                Text(fixAction, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                             }
                                         },
                                         confirmButton = {
-                                            Button(
-                                                onClick = {
-                                                    showTimeDialog = false
-                                                    viewModel.setScheduledBackupTime(dialogHour, dialogMinute)
-                                                }
-                                            ) {
-                                                Text("Save Schedule")
-                                            }
-                                        },
-                                        dismissButton = {
-                                            TextButton(onClick = { showTimeDialog = false }) {
-                                                Text("Cancel")
+                                            Button(onClick = viewModel::dismissLinkError) {
+                                                Text("Got It")
                                             }
                                         }
                                     )
                                 }
 
-                                // Option 1: Saved Messages
+                                // Dialog 5: Link Existing Chat Dialog
+                                if (showLinkChatDialog) {
+                                    AlertDialog(
+                                        onDismissRequest = { showLinkChatDialog = false },
+                                        title = {
+                                            Text("Link Existing Chat / Channel", fontWeight = FontWeight.Bold)
+                                        },
+                                        text = {
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .heightIn(max = 450.dp)
+                                                    .verticalScroll(rememberScrollState())
+                                            ) {
+                                                Text(
+                                                    "Link any channel, supergroup, or forum group where your account has permission to post. Preflight checks will verify your permissions.",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                                Spacer(modifier = Modifier.height(12.dp))
+
+                                                // Option: Use Saved Messages
+                                                OutlinedButton(
+                                                    onClick = {
+                                                        showLinkChatDialog = false
+                                                        viewModel.useSavedMessages()
+                                                    },
+                                                    modifier = Modifier.fillMaxWidth()
+                                                ) {
+                                                    Icon(Icons.Default.Person, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                    Spacer(modifier = Modifier.width(8.dp))
+                                                    Text("Use Saved Messages (Self Chat)")
+                                                }
+
+                                                Spacer(modifier = Modifier.height(16.dp))
+                                                Text("Link by Username, Link, or ID:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                                                Spacer(modifier = Modifier.height(6.dp))
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    OutlinedTextField(
+                                                        value = linkTargetInput,
+                                                        onValueChange = { linkTargetInput = it },
+                                                        placeholder = { Text("@channel, invite link, ID") },
+                                                        modifier = Modifier.weight(1f),
+                                                        singleLine = true
+                                                    )
+                                                    Spacer(modifier = Modifier.width(8.dp))
+                                                    Button(
+                                                        onClick = {
+                                                            if (linkTargetInput.isNotBlank()) {
+                                                                viewModel.linkExistingChat(linkTargetInput) { success ->
+                                                                    if (success) {
+                                                                        showLinkChatDialog = false
+                                                                        linkTargetInput = ""
+                                                                    }
+                                                                }
+                                                            }
+                                                        },
+                                                        enabled = linkTargetInput.isNotBlank() && !uiState.isTdLibBusy
+                                                    ) {
+                                                        Text("Link")
+                                                    }
+                                                }
+
+                                                Spacer(modifier = Modifier.height(16.dp))
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Text("Your Telegram Chats & Channels:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                                                    TextButton(onClick = viewModel::loadUserChannels) {
+                                                        Text("Refresh")
+                                                    }
+                                                }
+
+                                                OutlinedTextField(
+                                                    value = channelSearchFilter,
+                                                    onValueChange = { channelSearchFilter = it },
+                                                    placeholder = { Text("Search your chats...") },
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    singleLine = true
+                                                )
+                                                Spacer(modifier = Modifier.height(8.dp))
+
+                                                val filteredChannels = remember(uiState.userChannels, channelSearchFilter) {
+                                                    if (channelSearchFilter.isBlank()) uiState.userChannels
+                                                    else uiState.userChannels.filter { it.title.contains(channelSearchFilter, ignoreCase = true) }
+                                                }
+
+                                                if (filteredChannels.isEmpty()) {
+                                                    Text(
+                                                        if (uiState.userChannels.isEmpty()) "No chats loaded yet. Tap 'Refresh' above." else "No chats matching '$channelSearchFilter'.",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        modifier = Modifier.padding(vertical = 8.dp)
+                                                    )
+                                                } else {
+                                                    filteredChannels.forEach { channel ->
+                                                        Card(
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .padding(vertical = 4.dp),
+                                                            shape = RoundedCornerShape(8.dp),
+                                                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
+                                                        ) {
+                                                            Row(
+                                                                modifier = Modifier
+                                                                    .fillMaxWidth()
+                                                                    .padding(8.dp),
+                                                                verticalAlignment = Alignment.CenterVertically,
+                                                                horizontalArrangement = Arrangement.SpaceBetween
+                                                            ) {
+                                                                Column(modifier = Modifier.weight(1f)) {
+                                                                    Text(channel.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
+                                                                    val typeBadge = when {
+                                                                        channel.isForum -> "Forum Group"
+                                                                        channel.isChannel -> "Channel"
+                                                                        else -> "Group"
+                                                                    }
+                                                                    Text(
+                                                                        "$typeBadge · ID: ${channel.chatId}",
+                                                                        style = MaterialTheme.typography.labelSmall,
+                                                                        color = MaterialTheme.colorScheme.primary
+                                                                    )
+                                                                }
+                                                                Button(
+                                                                    onClick = {
+                                                                        viewModel.linkExistingChat(channel.chatId.toString()) { success ->
+                                                                            if (success) showLinkChatDialog = false
+                                                                        }
+                                                                    },
+                                                                    enabled = !uiState.isTdLibBusy
+                                                                ) {
+                                                                    Text("Select")
+                                                                }
+                                                            }
+                                                         }
+                                                     }
+                                                 }
+                                             }
+                                         },
+                                         confirmButton = {},
+                                         dismissButton = {
+                                             TextButton(onClick = { showLinkChatDialog = false }) {
+                                                 Text("Close")
+                                             }
+                                         }
+                                     )
+                                 }
+
+                                 // Active Destination Management Card
+                                 ElevatedCard(
+                                     modifier = Modifier.fillMaxWidth(),
+                                     shape = RoundedCornerShape(12.dp),
+                                     colors = CardDefaults.elevatedCardColors(
+                                         containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+                                     )
+                                 ) {
+                                     Column(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
+                                         Row(verticalAlignment = Alignment.CenterVertically) {
+                                             Icon(Icons.Default.CloudDone, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
+                                             Spacer(modifier = Modifier.width(8.dp))
+                                             Text(
+                                                 "Current Backup Destination",
+                                                 style = MaterialTheme.typography.titleSmall,
+                                                 fontWeight = FontWeight.Bold
+                                             )
+                                         }
+                                         Spacer(modifier = Modifier.height(6.dp))
+
+                                         if (prefs.mtprotoTargetChatId != 0L) {
+                                             Text(
+                                                 text = prefs.mtprotoTargetTitle.ifBlank { "Telegram Chat" },
+                                                 style = MaterialTheme.typography.bodyLarge,
+                                                 fontWeight = FontWeight.ExtraBold,
+                                                 color = MaterialTheme.colorScheme.primary
+                                             )
+                                             Text(
+                                                 text = "Type: ${prefs.mtprotoTargetType} · Chat ID: ${prefs.mtprotoTargetChatId}",
+                                                 style = MaterialTheme.typography.labelMedium,
+                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
+                                             )
+                                         } else {
+                                             Text(
+                                                 text = "No chat or channel linked yet.",
+                                                 style = MaterialTheme.typography.bodyMedium,
+                                                 color = MaterialTheme.colorScheme.error
+                                             )
+                                         }
+
+                                         Spacer(modifier = Modifier.height(12.dp))
+
+                                         Row(
+                                             modifier = Modifier.fillMaxWidth(),
+                                             horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                         ) {
+                                             Button(
+                                                 onClick = {
+                                                     showLinkChatDialog = true
+                                                     viewModel.loadUserChannels()
+                                                 },
+                                                 modifier = Modifier.weight(1f),
+                                                 enabled = !uiState.isTdLibBusy && uiState.tdLibAuthState is TdLibAuthState.Authenticated
+                                             ) {
+                                                 Text("Link Existing Chat")
+                                             }
+
+                                             OutlinedButton(
+                                                 onClick = viewModel::reconcileChatNow,
+                                                 modifier = Modifier.weight(1f),
+                                                 enabled = !uiState.isReconciling && !uiState.isTdLibBusy && prefs.mtprotoTargetChatId != 0L
+                                             ) {
+                                                 if (uiState.isReconciling) {
+                                                     CircularProgressIndicator(
+                                                         modifier = Modifier.size(16.dp),
+                                                         strokeWidth = 2.dp,
+                                                         color = MaterialTheme.colorScheme.primary
+                                                     )
+                                                     Spacer(modifier = Modifier.width(6.dp))
+                                                     Text("Scanning...")
+                                                 } else {
+                                                     Icon(Icons.Default.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                     Spacer(modifier = Modifier.width(4.dp))
+                                                     Text("Re-scan History")
+                                                 }
+                                             }
+                                         }
+                                     }
+                                 }
+
+                                 Spacer(modifier = Modifier.height(14.dp))
+                                 Text(
+                                     "Or Create / Switch To:",
+                                     style = MaterialTheme.typography.labelLarge,
+                                     fontWeight = FontWeight.Bold,
+                                     color = MaterialTheme.colorScheme.onSurfaceVariant
+                                 )
+                                 Spacer(modifier = Modifier.height(8.dp))
+
+                                 // Option 1: Saved Messages
                                 Card(
                                     modifier = Modifier.fillMaxWidth(),
                                     shape = RoundedCornerShape(12.dp),
@@ -1060,6 +1174,7 @@ fun SettingsScreen(
                                             }
                                         }
                                     }
+                                }
 
                                 Spacer(modifier = Modifier.height(10.dp))
 
@@ -1091,7 +1206,7 @@ fun SettingsScreen(
                                         Spacer(modifier = Modifier.width(10.dp))
                                         Button(
                                             onClick = viewModel::createRuleTopics,
-                                            enabled = !uiState.isTdLibBusy && uiState.tdLibAuthState is TdLibAuthState.Authenticated && prefs.mtprotoTargetChatId != 0L
+                                            enabled = !uiState.isTdLibBusy && (prefs.mtprotoTargetChatId != 0L || prefs.supergroupChatId.isNotBlank())
                                         ) {
                                             if (uiState.isTdLibBusy) {
                                                 CircularProgressIndicator(
@@ -1107,9 +1222,12 @@ fun SettingsScreen(
                                         }
                                     }
                                 }
+
+                                val channelStatus = uiState.channelActionStatus
+                                if (!channelStatus.isNullOrBlank()) {
                                     Spacer(modifier = Modifier.height(8.dp))
                                     Text(
-                                        text = "✓ " + uiState.channelActionStatus!!,
+                                        text = "✓ $channelStatus",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.primary,
                                         fontWeight = FontWeight.Bold
@@ -1761,6 +1879,163 @@ fun SettingsScreen(
             },
             confirmButton = {
                 Button(onClick = viewModel::dismissLogsDialog) { Text("Close") }
+            }
+        )
+    }
+
+    if (showTimeDialog) {
+        var dialogHour by remember(showTimeDialog) { mutableStateOf(prefs.scheduledBackupHour) }
+        var dialogMinute by remember(showTimeDialog) { mutableStateOf(prefs.scheduledBackupMinute) }
+
+        AlertDialog(
+            onDismissRequest = { showTimeDialog = false },
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Schedule, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Daily Backup Schedule")
+                }
+            },
+            text = {
+                Column {
+                    Text(
+                        "Set the time when TeleVault automatically scans and backs up your media every day:",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(16.dp))
+
+                    Text("Quick Presets", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            modifier = Modifier.weight(1f),
+                            onClick = { dialogHour = 0; dialogMinute = 0 }
+                        ) {
+                            Text("12:00 AM", style = MaterialTheme.typography.labelSmall)
+                        }
+                        OutlinedButton(
+                            modifier = Modifier.weight(1f),
+                            onClick = { dialogHour = 2; dialogMinute = 0 }
+                        ) {
+                            Text("02:00 AM", style = MaterialTheme.typography.labelSmall)
+                        }
+                        OutlinedButton(
+                            modifier = Modifier.weight(1f),
+                            onClick = { dialogHour = 4; dialogMinute = 0 }
+                        ) {
+                            Text("04:00 AM", style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(20.dp))
+                    Text("Custom Time", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    val amPm = if (dialogHour < 12) "AM" else "PM"
+                    val displayHour = when {
+                        dialogHour == 0 -> 12
+                        dialogHour > 12 -> dialogHour - 12
+                        else -> dialogHour
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        // Hour controls
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("Hour", style = MaterialTheme.typography.labelSmall)
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                OutlinedButton(
+                                    onClick = {
+                                        dialogHour = if (dialogHour == 0) 23 else dialogHour - 1
+                                    }
+                                ) {
+                                    Text("-", fontWeight = FontWeight.Bold)
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    String.format(java.util.Locale.US, "%02d", displayHour),
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                OutlinedButton(
+                                    onClick = {
+                                        dialogHour = if (dialogHour == 23) 0 else dialogHour + 1
+                                    }
+                                ) {
+                                    Text("+", fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.width(16.dp))
+                        Text(":", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                        Spacer(modifier = Modifier.width(16.dp))
+
+                        // Minute controls
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("Minute", style = MaterialTheme.typography.labelSmall)
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                OutlinedButton(
+                                    onClick = {
+                                        dialogMinute = (dialogMinute - 5 + 60) % 60
+                                    }
+                                ) {
+                                    Text("-", fontWeight = FontWeight.Bold)
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    String.format(java.util.Locale.US, "%02d", dialogMinute),
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                OutlinedButton(
+                                    onClick = {
+                                        dialogMinute = (dialogMinute + 5) % 60
+                                    }
+                                ) {
+                                    Text("+", fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.width(16.dp))
+
+                        // AM/PM Toggle
+                        Button(
+                            onClick = {
+                                dialogHour = if (dialogHour < 12) dialogHour + 12 else dialogHour - 12
+                            }
+                        ) {
+                            Text(amPm, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showTimeDialog = false
+                        viewModel.setScheduledBackupTime(dialogHour, dialogMinute)
+                    }
+                ) {
+                    Text("Save Schedule")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showTimeDialog = false }) {
+                    Text("Cancel")
+                }
             }
         )
     }

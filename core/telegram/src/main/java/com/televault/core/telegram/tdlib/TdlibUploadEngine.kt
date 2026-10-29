@@ -74,6 +74,32 @@ open class TdlibUploadEngine(
         asPhoto: Boolean = false,
         uploadPreviewsEnabled: Boolean = true,
         onProgress: ((uploadedBytes: Long, totalBytes: Long) -> Unit)? = null
+    ): AppResult<TdlibUploadResult> = uploadDocument(
+        chatId = chatId,
+        messageThreadId = messageThreadId,
+        filePath = filePath,
+        fileName = fileName,
+        mimeType = mimeType,
+        caption = caption,
+        thumbnailPath = thumbnailPath,
+        asPhoto = asPhoto,
+        asVideo = false,
+        uploadPreviewsEnabled = uploadPreviewsEnabled,
+        onProgress = onProgress
+    )
+
+    open suspend fun uploadDocument(
+        chatId: Long,
+        messageThreadId: Long? = null,
+        filePath: String,
+        fileName: String,
+        mimeType: String,
+        caption: String? = null,
+        thumbnailPath: String? = null,
+        asPhoto: Boolean = false,
+        asVideo: Boolean = false,
+        uploadPreviewsEnabled: Boolean = true,
+        onProgress: ((uploadedBytes: Long, totalBytes: Long) -> Unit)? = null
     ): AppResult<TdlibUploadResult> = coroutineScope {
         val file = File(filePath)
         if (!file.exists()) {
@@ -149,7 +175,7 @@ open class TdlibUploadEngine(
                     false
                 )
             }
-            isVideo && uploadPreviewsEnabled -> {
+            asVideo && isVideo -> {
                 val (dur, w, h) = withContext(ioDispatcher) { getVideoMetadata(file) }
                 val vidW = if (w > 0) w else (thumbResult?.width ?: 0)
                 val vidH = if (h > 0) h else (thumbResult?.height ?: 0)

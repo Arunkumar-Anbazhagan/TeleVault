@@ -9,9 +9,11 @@ import com.televault.core.common.util.CaptionBuilder
 import com.televault.core.common.util.StructuredLogger
 import com.televault.core.common.util.TelegramChatIdHelper
 import com.televault.core.crypto.CryptoManager
+import com.televault.core.classifier.RuleClassifier
 import com.televault.core.data.database.dao.BotDao
 import com.televault.core.data.database.dao.MediaFileDao
 import com.televault.core.data.database.dao.QueueDao
+import com.televault.core.data.database.dao.RuleDao
 import com.televault.core.data.database.dao.TopicCacheDao
 import com.televault.core.data.database.entity.BotEntity
 import com.televault.core.data.database.entity.MediaFileEntity
@@ -69,7 +71,10 @@ class MultiBotUploadEngine @Inject constructor(
     private val botRateLimiter: BotRateLimiter,
     private val cryptoManager: CryptoManager,
     private val preferencesDataSource: TeleVaultPreferencesDataSource,
-    private val telegramUploadGateway: com.televault.core.telegram.gateway.TelegramUploadGateway
+    private val telegramUploadGateway: com.televault.core.telegram.gateway.TelegramUploadGateway,
+    private val uploadDao: com.televault.core.data.database.dao.UploadDao,
+    private val tdlibChannelResolver: com.televault.core.telegram.tdlib.TdlibChannelResolver,
+    private val ruleDao: com.televault.core.data.database.dao.RuleDao
 ) {
 
     private val engineScope = CoroutineScope(Dispatchers.IO)
@@ -98,6 +103,7 @@ class MultiBotUploadEngine @Inject constructor(
         engineJob = engineScope.launch {
             // Clean up any items stuck in UPLOADING state from previous process run
             queueDao.resetStuckUploading()
+            uploadDao.resetAllStaleUploading()
 
             val prefs = preferencesDataSource.preferencesFlow.first()
             if (prefs.customBotApiServerUrl.isNotBlank()) {
@@ -221,9 +227,55 @@ class MultiBotUploadEngine @Inject constructor(
             return
         }
 
-        // 2. Resolve Topic Thread ID (createForumTopic if missing for Bot mode)
-        val threadId = if (bot != null && supergroupId.isNotBlank()) {
-            resolveForumTopic(bot.token, supergroupId, item.destinationTopic)
+        val targetChatId = if (isUserAccount) {
+            if (prefs.mtprotoTargetChatId != 0L) prefs.mtprotoTargetChatId else null
+        } else {
+            supergroupId.toLongOrNull()
+        }
+
+        // Fast Deduplication Check: if already uploaded to this target chat, skip immediately
+        if (targetChatId != null && targetChatId != 0L) {
+            val existingUpload = uploadDao.findBySha256AndChatId(mediaFile.sha256Hash, targetChatId)
+            if (existingUpload != null && existingUpload.status == "uploaded") {
+                StructuredLogger.i("MultiBotUploadEngine", "File ${mediaFile.fileName} already uploaded to chat $targetChatId (Msg: ${existingUpload.messageId}). Skipping duplicate.")
+                mediaFileDao.markUploaded(
+                    id = mediaFile.id,
+                    uploadedAt = existingUpload.uploadedAt ?: System.currentTimeMillis(),
+                    msgId = existingUpload.messageId,
+                    fileId = existingUpload.remoteFileUniqueId
+                )
+                queueDao.updateStatus(item.id, UploadStatus.DONE)
+                return
+            }
+            // Mark uploading to prevent concurrent duplicate sends
+            uploadDao.markUploading(mediaFile.sha256Hash, targetChatId)
+        }
+
+        // 1.5 Determine and persist the effective topic for the media item
+        val activeRules = try { ruleDao.getActiveRulesOrdered() } catch (e: Exception) { emptyList() }
+        val effectiveTopic = if (!item.destinationTopic.isNullOrBlank() && !item.destinationTopic.equals("General", ignoreCase = true)) {
+            item.destinationTopic
+        } else {
+            val rules = if (activeRules.isNotEmpty()) activeRules else RuleClassifier.DEFAULT_SEED_RULES
+            val classified = RuleClassifier.classify(mediaFile, rules)
+            try {
+                queueDao.update(item.copy(destinationTopic = classified.destinationTopic))
+            } catch (e: Exception) {
+                StructuredLogger.w("MultiBotUploadEngine", "Failed to update item destinationTopic: ${e.message}")
+            }
+            classified.destinationTopic
+        }
+
+        // 2. Resolve Topic Thread ID (forum topic creation for user account or bot mode)
+        val threadId = if (isUserAccount && targetChatId != null && targetChatId != 0L) {
+            if (!effectiveTopic.isNullOrBlank() && prefs.mtprotoTargetType != "SAVED_MESSAGES" && prefs.mtprotoTargetType != "CHANNEL") {
+                when (val topicRes = tdlibChannelResolver.getOrCreateTopic(targetChatId, effectiveTopic)) {
+                    is AppResult.Success -> topicRes.data
+                    else -> null
+                }
+            } else null
+        } else if (bot != null && supergroupId.isNotBlank()) {
+            resolveForumTopic(bot.token, supergroupId, effectiveTopic)
         } else {
             null
         }
@@ -254,7 +306,7 @@ class MultiBotUploadEngine @Inject constructor(
             dateTakenEpochMs = mediaFile.dateTakenEpochMs,
             dateAddedEpochMs = mediaFile.dateAddedEpochMs,
             extension = mediaFile.fileName.substringAfterLast('.', "file"),
-            topicName = item.destinationTopic,
+            topicName = effectiveTopic,
             deviceShortId = ExifMetadataExtractor.extract(null, mediaFile.fileName, 0).deviceShortId,
             deviceModel = ExifMetadataExtractor.extract(null, mediaFile.fileName, 0).deviceModel,
             sha256Hash = mediaFile.sha256Hash
@@ -333,13 +385,12 @@ class MultiBotUploadEngine @Inject constructor(
         } else null
 
         // 8. Dispatch Upload via TelegramUploadGateway
-        // When MTProto destination is CHANNEL, SAVED_MESSAGES, or BASIC_GROUP, destinationTopic shouldn't be forced into topic threads
-        val targetTopic = if (isUserAccount && (prefs.mtprotoTargetType == "SAVED_MESSAGES" || prefs.mtprotoTargetType == "CHANNEL" || prefs.mtprotoTargetType == "BASIC_GROUP" || prefs.mtprotoTargetType == "GROUP")) {
+        // When MTProto destination is CHANNEL or SAVED_MESSAGES, destinationTopic shouldn't be forced into topic threads
+        val targetTopic = if (isUserAccount && (prefs.mtprotoTargetType == "SAVED_MESSAGES" || prefs.mtprotoTargetType == "CHANNEL")) {
             null
         } else {
-            item.destinationTopic
+            effectiveTopic
         }
-
 
         val uploadItem = com.televault.core.telegram.gateway.UploadItem(
             id = item.id.toString(),
@@ -349,11 +400,7 @@ class MultiBotUploadEngine @Inject constructor(
             caption = richCaption,
             inputStreamProvider = streamProvider,
             localFile = tempEncryptedFile,
-            destinationChatId = if (isUserAccount) {
-                if (prefs.mtprotoTargetChatId != 0L) prefs.mtprotoTargetChatId else null
-            } else {
-                supergroupId.toLongOrNull()
-            },
+            destinationChatId = targetChatId,
             destinationThreadId = threadId,
             destinationTopic = targetTopic,
             isUnencryptedImage = !shouldEncrypt && isImage,
@@ -374,17 +421,42 @@ class MultiBotUploadEngine @Inject constructor(
             is AppResult.Success -> {
                 val res = uploadResult.data
                 queueDao.updateStatus(item.id, UploadStatus.DONE)
+                val uploadedAt = System.currentTimeMillis()
                 mediaFileDao.markUploaded(
                     id = mediaFile.id,
-                    uploadedAt = System.currentTimeMillis(),
+                    uploadedAt = uploadedAt,
                     msgId = res.messageId,
                     fileId = res.telegramFileId
                 )
+                if (targetChatId != null && targetChatId != 0L) {
+                    uploadDao.upsert(
+                        com.televault.core.data.database.entity.UploadEntity(
+                            fileKey = mediaFile.id,
+                            sha256 = mediaFile.sha256Hash,
+                            size = mediaFile.fileSizeBytes,
+                            mime = mediaFile.mimeType,
+                            localId = mediaFile.id,
+                            chatId = targetChatId,
+                            topicId = threadId,
+                            messageId = res.messageId,
+                            remoteFileUniqueId = res.telegramFileUniqueId,
+                            status = "uploaded",
+                            isProbableMatch = false,
+                            uploadedAt = uploadedAt
+                        )
+                    )
+                }
                 StructuredLogger.i("MultiBotUploadEngine", "Uploaded ${mediaFile.fileName} successfully (Msg ID: ${res.messageId}, File ID: ${res.telegramFileId})")
             }
             is AppResult.Error -> {
                 if (bot != null) {
                     botPoolManager.handleBotError(bot.id, bot.token, uploadResult.exception)
+                }
+                if (targetChatId != null && targetChatId != 0L) {
+                    val existing = uploadDao.findBySha256AndChatId(mediaFile.sha256Hash, targetChatId)
+                    if (existing != null) {
+                        uploadDao.update(existing.copy(status = "failed", attempts = existing.attempts + 1))
+                    }
                 }
                 queueDao.recordAttempt(item.id, UploadStatus.FAILED, uploadResult.message)
                 StructuredLogger.e("MultiBotUploadEngine", "Upload FAILED for ${mediaFile.fileName}: ${uploadResult.message}")

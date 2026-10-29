@@ -57,38 +57,36 @@ class TeleVaultApplication : Application(), Configuration.Provider {
             StructuredLogger.e("TeleVaultApplication", "Failed to schedule periodic backups: ${e.message}", e)
         }
 
-        // Reactively manage ContentObserver vs Scheduled Backup vs Manual based on user preference
+        // Reactively manage ContentObserver and Scheduled Daily Database Backup based on user preference
         appScope.launch {
             preferencesDataSource.preferencesFlow.collect { prefs ->
-                when (prefs.backupScheduleMode) {
-                    "AS_SOON_AS_DETECTED" -> {
-                        StructuredLogger.i("TeleVaultApplication", "Activating ContentObserver real-time monitoring")
-                        workScheduler.cancelDailyBackup()
-                        mediaContentObserver.startListening {
-                            appScope.launch {
-                                try {
-                                    val count = mediaBackupCoordinator.scanAndEnqueueNewMedia()
-                                    StructuredLogger.i("TeleVaultApplication", "Real-time ContentObserver processed: $count new media files")
-                                } catch (e: Exception) {
-                                    StructuredLogger.e("TeleVaultApplication", "ContentObserver handler error: ${e.message}", e)
-                                }
+                // Ensure daily database cloud backup is scheduled (runs once every 24 hours)
+                if (prefs.backupScheduleMode != "MANUAL") {
+                    workScheduler.scheduleDailyBackup(
+                        hour = prefs.scheduledBackupHour,
+                        minute = prefs.scheduledBackupMinute,
+                        preferences = prefs
+                    )
+                } else {
+                    workScheduler.cancelDailyBackup()
+                }
+
+                // Real-time ContentObserver scans and queues new media immediately across all folders
+                if (prefs.backupScheduleMode != "MANUAL") {
+                    StructuredLogger.i("TeleVaultApplication", "Activating ContentObserver real-time monitoring for all media folders")
+                    mediaContentObserver.startListening {
+                        appScope.launch {
+                            try {
+                                val count = mediaBackupCoordinator.scanAndEnqueueNewMedia()
+                                StructuredLogger.i("TeleVaultApplication", "Real-time ContentObserver processed: $count new media files")
+                            } catch (e: Exception) {
+                                StructuredLogger.e("TeleVaultApplication", "ContentObserver handler error: ${e.message}", e)
                             }
                         }
                     }
-                    "SCHEDULED" -> {
-                        StructuredLogger.i("TeleVaultApplication", "Activating scheduled backup daily at ${prefs.scheduledBackupHour}:${prefs.scheduledBackupMinute}")
-                        mediaContentObserver.stopListening()
-                        workScheduler.scheduleDailyBackup(
-                            hour = prefs.scheduledBackupHour,
-                            minute = prefs.scheduledBackupMinute,
-                            preferences = prefs
-                        )
-                    }
-                    "MANUAL" -> {
-                        StructuredLogger.i("TeleVaultApplication", "Backup mode set to Manual only; stopping background observers")
-                        mediaContentObserver.stopListening()
-                        workScheduler.cancelDailyBackup()
-                    }
+                } else {
+                    StructuredLogger.i("TeleVaultApplication", "Backup mode set to Manual only; stopping background observers")
+                    mediaContentObserver.stopListening()
                 }
             }
         }

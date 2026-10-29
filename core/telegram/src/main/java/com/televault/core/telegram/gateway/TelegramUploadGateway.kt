@@ -87,6 +87,16 @@ class TelegramUploadGateway @Inject constructor(
                 }
             } else if (preferredTopicId != 0L) preferredTopicId else null
 
+        // Preflight verification check before upload (do not require topic creation permissions for sending messages to existing topics)
+        when (val preflight = tdlibChannelResolver.verifyWriteAccess(targetChatId, needCreateTopics = false)) {
+            is com.televault.core.telegram.tdlib.PreflightResult.Failure -> {
+                val errMsg = "${preflight.userMessage} Fix: ${preflight.fixAction}"
+                StructuredLogger.e("TelegramUploadGateway", "Preflight write verification failed for chat $targetChatId: $errMsg")
+                return AppResult.Error(IllegalStateException(errMsg), errMsg)
+            }
+            com.televault.core.telegram.tdlib.PreflightResult.Success -> Unit
+        }
+
         // Resolve absolute file path for TDLib
         var tempFile: File? = null
         val filePath = if (task.localFile != null && task.localFile.exists()) {
@@ -120,35 +130,45 @@ class TelegramUploadGateway @Inject constructor(
         var tempPreviewFile: File? = null
 
         try {
-            // If preview toggle is enabled and previewBytes is present, send photo preview first
-            if (task.isUnencryptedImage && task.previewBytes != null && task.previewBytes.isNotEmpty() && prefs.uploadPreviewsEnabled) {
-                tempPreviewFile = withContext(Dispatchers.IO) {
-                    val cacheDir = context?.cacheDir ?: File(System.getProperty("java.io.tmpdir") ?: ".")
-                    val temp = File(cacheDir, "preview_mtproto_${System.currentTimeMillis()}_${task.fileName}.jpg")
-                    FileOutputStream(temp).use { it.write(task.previewBytes) }
-                    temp
+            // Step 1: If preview toggle is enabled, send preview thumbnail photo first
+            if (prefs.uploadPreviewsEnabled) {
+                val previewSourcePath = when {
+                    task.previewBytes != null && task.previewBytes.isNotEmpty() -> {
+                        tempPreviewFile = withContext(Dispatchers.IO) {
+                            val cacheDir = context?.cacheDir ?: File(System.getProperty("java.io.tmpdir") ?: ".")
+                            val temp = File(cacheDir, "preview_mtproto_${System.currentTimeMillis()}_${task.fileName}.jpg")
+                            FileOutputStream(temp).use { it.write(task.previewBytes) }
+                            temp
+                        }
+                        tempPreviewFile.absolutePath
+                    }
+                    thumbPath != null && File(thumbPath).exists() -> thumbPath
+                    else -> null
                 }
-                StructuredLogger.i("TelegramUploadGateway", "Sending MTProto image preview photo for ${task.fileName}")
-                try {
-                    tdlibUploadEngine.uploadDocument(
-                        chatId = targetChatId,
-                        messageThreadId = targetThreadId,
-                        filePath = tempPreviewFile.absolutePath,
-                        fileName = "preview_${task.fileName}.jpg",
-                        mimeType = "image/jpeg",
-                        caption = "🖼️ Preview",
-                        thumbnailPath = thumbPath,
-                        asPhoto = true,
-                        uploadPreviewsEnabled = true,
-                        onProgress = null
-                    )
-                } catch (e: Exception) {
-                    StructuredLogger.w("TelegramUploadGateway", "MTProto photo preview dispatch skipped: ${e.message}")
+
+                if (previewSourcePath != null) {
+                    StructuredLogger.i("TelegramUploadGateway", "1/2 Uploading preview photo for ${task.fileName} (Chat: $targetChatId, Thread: $targetThreadId)")
+                    try {
+                        tdlibUploadEngine.uploadDocument(
+                            chatId = targetChatId,
+                            messageThreadId = targetThreadId,
+                            filePath = previewSourcePath,
+                            fileName = "preview_${task.fileName}.jpg",
+                            mimeType = "image/jpeg",
+                            caption = "🖼️ Preview: ${task.fileName}",
+                            thumbnailPath = thumbPath,
+                            asPhoto = true,
+                            uploadPreviewsEnabled = false,
+                            onProgress = null
+                        )
+                    } catch (e: Exception) {
+                        StructuredLogger.w("TelegramUploadGateway", "Preview photo dispatch notice: ${e.message}")
+                    }
                 }
             }
 
-            // Actual files should ALWAYS be uploaded as document format
-            StructuredLogger.i("TelegramUploadGateway", "Routing actual file upload to MTProto engine as document (Chat: $targetChatId, Thread: $targetThreadId)")
+            // Step 2: Actual original file is ALWAYS uploaded as document format
+            StructuredLogger.i("TelegramUploadGateway", "2/2 Uploading actual original file as document (Chat: $targetChatId, Thread: $targetThreadId)")
             when (val result = tdlibUploadEngine.uploadDocument(
                 chatId = targetChatId,
                 messageThreadId = targetThreadId,
@@ -158,6 +178,7 @@ class TelegramUploadGateway @Inject constructor(
                 caption = task.caption,
                 thumbnailPath = thumbPath,
                 asPhoto = false, // Always false for actual files: uploaded strictly as document format
+                asVideo = false, // Always false for actual files: uploaded strictly as document format
                 uploadPreviewsEnabled = prefs.uploadPreviewsEnabled,
                 onProgress = onProgress
             )) {

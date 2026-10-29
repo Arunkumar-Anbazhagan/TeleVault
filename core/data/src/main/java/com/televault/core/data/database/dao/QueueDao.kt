@@ -74,4 +74,13 @@ interface QueueDao {
 
     @Query("DELETE FROM upload_queue WHERE id = :id")
     suspend fun deleteById(id: Long)
+
+    @Query("SELECT COUNT(*) FROM upload_queue WHERE mediaFileId = :mediaFileId AND (status = 'PENDING' OR status = 'UPLOADING')")
+    suspend fun countActiveByMediaFileId(mediaFileId: String): Int
+
+    @Query("SELECT COUNT(*) FROM upload_queue WHERE status = 'PENDING'")
+    suspend fun getPendingCount(): Int
+
+    @Query("DELETE FROM upload_queue WHERE mediaFileId = :mediaFileId AND status = 'FAILED'")
+    suspend fun deleteFailedByMediaFileId(mediaFileId: String)
 }

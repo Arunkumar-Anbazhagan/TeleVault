@@ -59,6 +59,7 @@ class SettingsViewModelTest {
         every { preferencesDataSource.preferencesFlow } returns prefsFlow
         every { preferencesDataSource.currentPreferences } answers { prefsFlow.value }
         every { tdLibAuthManager.authState } returns authStateFlow
+        every { tdLibAuthManager.refreshAuthState() } returns Unit
         coEvery { tdLibClientManager.autoConnectIfConfigured() } returns true
         coEvery { channelResolver.getSavedMessagesChatId() } returns AppResult.Success(998877L)
     }

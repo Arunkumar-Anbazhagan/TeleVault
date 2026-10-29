@@ -128,6 +128,7 @@ class TelegramUploadGatewayTest {
                 caption: String?,
                 thumbnailPath: String?,
                 asPhoto: Boolean,
+                asVideo: Boolean,
                 uploadPreviewsEnabled: Boolean,
                 onProgress: ((Long, Long) -> Unit)?
             ): AppResult<TdlibUploadResult> {
@@ -142,6 +143,31 @@ class TelegramUploadGatewayTest {
                     )
                 )
             }
+
+            override suspend fun uploadDocument(
+                chatId: Long,
+                messageThreadId: Long?,
+                filePath: String,
+                fileName: String,
+                mimeType: String,
+                caption: String?,
+                thumbnailPath: String?,
+                asPhoto: Boolean,
+                uploadPreviewsEnabled: Boolean,
+                onProgress: ((Long, Long) -> Unit)?
+            ): AppResult<TdlibUploadResult> = uploadDocument(
+                chatId = chatId,
+                messageThreadId = messageThreadId,
+                filePath = filePath,
+                fileName = fileName,
+                mimeType = mimeType,
+                caption = caption,
+                thumbnailPath = thumbnailPath,
+                asPhoto = asPhoto,
+                asVideo = false,
+                uploadPreviewsEnabled = uploadPreviewsEnabled,
+                onProgress = onProgress
+            )
         }
 
         mockTdlibResolver = object : TdlibChannelResolver(
@@ -149,6 +175,9 @@ class TelegramUploadGatewayTest {
         ) {
             override suspend fun getSavedMessagesChatId(): AppResult<Long> {
                 return AppResult.Success(987654321L)
+            }
+            override suspend fun verifyWriteAccess(chatId: Long, needCreateTopics: Boolean): com.televault.core.telegram.tdlib.PreflightResult {
+                return com.televault.core.telegram.tdlib.PreflightResult.Success
             }
         }
     }

@@ -39,6 +39,16 @@ open class TdLibAuthManager @Inject constructor(
         clientManager.initialize(apiId, apiHash)
     }
 
+    fun refreshAuthState() {
+        if (!clientManager.isRunning) return
+        scope.launch {
+            when (val result = clientManager.executeSuspend(TdApi.GetAuthorizationState())) {
+                is AppResult.Success -> onAuthorizationState(result.data)
+                else -> Unit
+            }
+        }
+    }
+
     private fun handleUpdate(update: TdApi.Object) {
         if (update is TdApi.UpdateAuthorizationState) {
             onAuthorizationState(update.authorizationState)

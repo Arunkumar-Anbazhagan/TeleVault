@@ -362,6 +362,65 @@ class TdlibUploadEngineThumbnailTest {
     }
 
     @Test
+    fun testUploadVideoDefaultsToDocumentFormatPreservingFidelity() = runTest {
+        val videoFile = tempFolder.newFile("sample_fidelity_video.mp4").apply {
+            writeBytes(ByteArray(2048) { 6 })
+        }
+        val thumbFile = tempFolder.newFile("video_doc_thumb.jpg").apply {
+            writeText("video thumb data")
+        }
+
+        val mockGenerator = object : ThumbnailGenerator() {
+            override fun generateThumbnail(sourceFile: File, mimeType: String, cacheDir: File): ThumbnailResult? {
+                return ThumbnailResult(thumbFile, 320, 180)
+            }
+        }
+
+        val uploadEngine = createUploadEngine(mockGenerator)
+
+        val uploadJob = launch {
+            val result = uploadEngine.uploadDocument(
+                chatId = 12345L,
+                filePath = videoFile.absolutePath,
+                fileName = "sample_fidelity_video.mp4",
+                mimeType = "video/mp4",
+                asPhoto = false,
+                asVideo = false,
+                uploadPreviewsEnabled = true
+            )
+            assertTrue(result is AppResult.Success)
+        }
+
+        testScheduler.runCurrent()
+
+        assertNotNull(lastSendMessage)
+        val docContent = lastSendMessage?.inputMessageContent as? TdApi.InputMessageDocument
+        assertNotNull("Should construct InputMessageDocument for video file when asVideo=false", docContent)
+        val inputThumbnail = docContent?.thumbnail
+        assertNotNull("Thumbnail should be attached to InputMessageDocument", inputThumbnail)
+
+        val finalFile = TdApi.File().apply {
+            id = 790
+            size = 2048L
+            remote = TdApi.RemoteFile("remote_doc_vid_id", "unique_doc_vid_id", false, true, 2048L)
+        }
+        val doc = TdApi.Document().apply {
+            fileName = "sample_fidelity_video.mp4"
+            mimeType = "video/mp4"
+            document = finalFile
+        }
+        val finalMsg = TdApi.Message().apply {
+            id = 5003L
+            chatId = 12345L
+            content = TdApi.MessageDocument(doc, null)
+            sendingState = null
+        }
+        mockUpdatesFlow.emit(TdApi.UpdateMessageSendSucceeded(finalMsg, 3001L))
+        testScheduler.runCurrent()
+        uploadJob.join()
+    }
+
+    @Test
     fun testUploadVideoConstructsInputMessageVideoWithStreamingAndThumbnail() = runTest {
         val videoFile = tempFolder.newFile("sample_video.mp4").apply {
             writeBytes(ByteArray(2048) { 6 })
@@ -385,6 +444,7 @@ class TdlibUploadEngineThumbnailTest {
                 fileName = "sample_video.mp4",
                 mimeType = "video/mp4",
                 asPhoto = false,
+                asVideo = true,
                 uploadPreviewsEnabled = true
             )
             assertTrue(result is AppResult.Success)

@@ -56,6 +56,33 @@ Date added:
         return DecimalFormat("#,##0.#", symbols).format(value) + " " + units[index]
     }
 
+    /**
+     * Builds the standardized machine-readable sync tag for deduplication and remote reconciliation.
+     * Format: tv:v1:<sha256-first-32>:<sizeBytes>
+     */
+    fun buildMachineTag(sha256: String, sizeBytes: Long): String {
+        val cleanHash = sha256.lowercase(Locale.ROOT).replace(Regex("[^a-f0-9]"), "")
+        val prefix = if (cleanHash.length >= 32) cleanHash.take(32) else cleanHash.padEnd(32, '0')
+        return "tv:v1:$prefix:$sizeBytes"
+    }
+
+    data class ParsedCaptionTag(
+        val sha256Prefix: String,
+        val sizeBytes: Long
+    )
+
+    /**
+     * Parses the machine-readable tag from a caption string or message text.
+     * Returns null if no valid tv:v1 tag is found.
+     */
+    fun parseMachineTag(caption: String?): ParsedCaptionTag? {
+        if (caption.isNullOrBlank()) return null
+        val match = Regex("""tv:v1:([a-fA-F0-9]{32}):(\d+)""").find(caption) ?: return null
+        val prefix = match.groupValues[1].lowercase(Locale.ROOT)
+        val size = match.groupValues[2].toLongOrNull() ?: return null
+        return ParsedCaptionTag(sha256Prefix = prefix, sizeBytes = size)
+    }
+
     fun buildCaption(
         vars: CaptionVariables,
         template: String = DEFAULT_TEMPLATE,
@@ -101,10 +128,20 @@ Date added:
         // Escape for Telegram HTML parse mode
         val escaped = escapeHtml(rawResolved)
 
-        return if (escaped.length > maxLength) {
-            escaped.take(maxLength - 3) + "..."
+        // Ensure machine tag is appended for remote indexing if not already present
+        val machineTag = buildMachineTag(vars.sha256Hash, vars.fileSizeBytes)
+        val fullCaption = if (!escaped.contains("tv:v1:")) {
+            "$escaped\n\n$machineTag"
         } else {
             escaped
+        }
+
+        return if (fullCaption.length > maxLength) {
+            val tagSuffix = "\n\n$machineTag"
+            val availableLength = (maxLength - tagSuffix.length - 3).coerceAtLeast(0)
+            fullCaption.take(availableLength) + "..." + tagSuffix
+        } else {
+            fullCaption
         }
     }
 }

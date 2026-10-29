@@ -40,7 +40,7 @@ open class TdLibClientManager internal constructor(
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var client: Client? = null
-    private val _updates = MutableSharedFlow<TdApi.Object>(extraBufferCapacity = 64)
+    private val _updates = MutableSharedFlow<TdApi.Object>(replay = 1, extraBufferCapacity = 64)
     open val updates: SharedFlow<TdApi.Object> = _updates.asSharedFlow()
 
     fun emitUpdate(update: TdApi.Object) {
@@ -50,7 +50,7 @@ open class TdLibClientManager internal constructor(
     private var currentApiId: Int = 0
     private var currentApiHash: String = ""
 
-    val isRunning: Boolean
+    open val isRunning: Boolean
         get() = client != null
 
     open suspend fun autoConnectIfConfigured(): Boolean {

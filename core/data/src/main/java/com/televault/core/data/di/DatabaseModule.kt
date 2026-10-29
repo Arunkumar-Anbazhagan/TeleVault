@@ -10,6 +10,7 @@ import com.televault.core.data.database.dao.MediaFileDao
 import com.televault.core.data.database.dao.QueueDao
 import com.televault.core.data.database.dao.RuleDao
 import com.televault.core.data.database.dao.TopicCacheDao
+import com.televault.core.data.database.dao.UploadDao
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -31,6 +32,7 @@ object DatabaseModule {
             TeleVaultDatabase::class.java,
             TeleVaultDatabase.DATABASE_NAME
         )
+        .addMigrations(TeleVaultDatabase.MIGRATION_1_2)
         .fallbackToDestructiveMigration()
         .build()
     }
@@ -55,4 +57,7 @@ object DatabaseModule {
 
     @Provides
     fun provideFolderDao(db: TeleVaultDatabase): FolderDao = db.folderDao()
+
+    @Provides
+    fun provideUploadDao(db: TeleVaultDatabase): UploadDao = db.uploadDao()
 }

@@ -81,7 +81,8 @@ class ScheduledBackupWorker @AssistedInject constructor(
                 fileSizeBytes = backupFile.length(),
                 caption = caption,
                 inputStreamProvider = { FileInputStream(backupFile) },
-                localFile = backupFile
+                localFile = backupFile,
+                destinationTopic = "Backups"
             )
 
             StructuredLogger.i("ScheduledBackupWorker", "Uploading encrypted backup via gateway (mode=${prefs.activeConnectionMode})")

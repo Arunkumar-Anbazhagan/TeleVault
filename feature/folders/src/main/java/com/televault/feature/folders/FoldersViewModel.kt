@@ -17,9 +17,7 @@ import com.televault.core.data.database.entity.FolderEntity
 import com.televault.core.data.database.entity.MediaFileEntity
 import com.televault.core.data.database.entity.QueueItemEntity
 import com.televault.core.data.database.entity.RuleEntity
-import com.televault.core.data.datastore.TeleVaultPreferencesDataSource
-import com.televault.core.media.scanner.MediaScanner
-import com.televault.core.work.engine.MultiBotUploadEngine
+import com.televault.core.work.backup.MediaBackupCoordinator
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -27,9 +25,11 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import com.televault.core.data.datastore.TeleVaultPreferencesDataSource
+import com.televault.core.telegram.tdlib.TdlibChannelResolver
+import kotlinx.coroutines.flow.first
 import javax.inject.Inject
 
 data class FoldersUiState(
@@ -46,11 +46,10 @@ class FoldersViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
     private val folderDao: FolderDao,
     private val ruleDao: RuleDao,
-    private val mediaFileDao: MediaFileDao,
     private val queueDao: QueueDao,
-    private val mediaScanner: MediaScanner,
+    private val mediaBackupCoordinator: MediaBackupCoordinator,
     private val preferencesDataSource: TeleVaultPreferencesDataSource,
-    private val uploadEngine: MultiBotUploadEngine
+    private val tdlibChannelResolver: TdlibChannelResolver
 ) : ViewModel() {
 
     private val _testFilePath = MutableStateFlow("DCIM/Screenshots/Screenshot_20261012_test.png")
@@ -139,6 +138,7 @@ class FoldersViewModel @Inject constructor(
         destinationType: DestinationType = DestinationType.TELEGRAM_TOPIC
     ) {
         viewModelScope.launch {
+            val effectiveTopic = destinationTopic.ifBlank { "General" }
             val priority = (uiState.value.rules.maxOfOrNull { it.priority } ?: 0) + 10
             ruleDao.insert(
                 RuleEntity(
@@ -147,11 +147,36 @@ class FoldersViewModel @Inject constructor(
                     pathPattern = pathPattern?.ifBlank { null },
                     filenamePattern = filenamePattern?.ifBlank { null },
                     mimeTypePattern = mimePattern?.ifBlank { null },
-                    destinationTopic = destinationTopic.ifBlank { "General" },
+                    destinationTopic = effectiveTopic,
                     destinationType = destinationType,
                     isEncrypted = isEncrypted
                 )
             )
+
+            // If a Telegram group is linked, automatically create the topic for this new rule
+            try {
+                val prefs = preferencesDataSource.preferencesFlow.first()
+                val targetChatId = prefs.mtprotoTargetChatId
+                if (targetChatId != 0L && !effectiveTopic.equals("General", ignoreCase = true)) {
+                    tdlibChannelResolver.getOrCreateTopic(targetChatId, effectiveTopic)
+                }
+            } catch (e: Exception) {
+                com.televault.core.common.util.StructuredLogger.w("FoldersViewModel", "Auto-topic creation notice for '$effectiveTopic': ${e.message}")
+            }
+        }
+    }
+
+    fun syncAllRuleTopics() {
+        viewModelScope.launch {
+            try {
+                val prefs = preferencesDataSource.preferencesFlow.first()
+                val targetChatId = prefs.mtprotoTargetChatId
+                if (targetChatId != 0L) {
+                    tdlibChannelResolver.createRuleTopics(targetChatId)
+                }
+            } catch (e: Exception) {
+                com.televault.core.common.util.StructuredLogger.w("FoldersViewModel", "Failed to sync rule topics: ${e.message}")
+            }
         }
     }
 
@@ -159,40 +184,33 @@ class FoldersViewModel @Inject constructor(
         viewModelScope.launch { ruleDao.deleteById(id) }
     }
 
+    fun onPermissionDenied() {
+        _scanProgressText.value = "Storage permission is required to scan media. Please grant access in device settings."
+    }
+
     fun runScan() {
         if (_isScanning.value) return
         _isScanning.value = true
-        _scanProgressText.value = "Scanning MediaStore and folders..."
+        _scanProgressText.value = "Scanning media storage and folders..."
 
         viewModelScope.launch {
             try {
-                val newFiles = mediaScanner.scanAll { scanned, newCount ->
+                val enqueuedCount = mediaBackupCoordinator.scanAndEnqueueNewMedia { scanned, newCount ->
                     _scanProgressText.value = "Scanned $scanned files ($newCount new discovered)..."
                 }
 
-                val rules = ruleDao.getActiveRulesOrdered()
-                val prefs = preferencesDataSource.preferencesFlow.first()
-
-                // Queue new files
-                for (file in newFiles) {
-                    val classification = RuleClassifier.classify(file, rules)
-                    queueDao.insert(
-                        QueueItemEntity(
-                            mediaFileId = file.id,
-                            destinationTopic = classification.destinationTopic,
-                            isEncrypted = classification.isEncrypted || prefs.globalEncryptionEnabled
-                        )
-                    )
+                val pendingCount = queueDao.getPendingCount()
+                _scanProgressText.value = when {
+                    enqueuedCount > 0 -> "Scan complete: $enqueuedCount new file${if (enqueuedCount == 1) "" else "s"} queued for backup."
+                    pendingCount > 0 -> "Scan complete: Upload active for $pendingCount pending file${if (pendingCount == 1) "" else "s"}."
+                    else -> "Scan complete: All files are up to date."
                 }
-                StructuredLogger.i("FoldersViewModel", "Scan completed. Enqueued ${newFiles.size} new items.")
-                if (newFiles.isNotEmpty()) {
-                    uploadEngine.start()
-                }
+                StructuredLogger.i("FoldersViewModel", "Scan completed. Enqueued: $enqueuedCount, Total pending: $pendingCount")
             } catch (e: Exception) {
                 StructuredLogger.e("FoldersViewModel", "Scan error: ${e.message}", e)
+                _scanProgressText.value = "Scan error: ${e.localizedMessage ?: e.message}"
             } finally {
                 _isScanning.value = false
-                _scanProgressText.value = ""
             }
         }
     }

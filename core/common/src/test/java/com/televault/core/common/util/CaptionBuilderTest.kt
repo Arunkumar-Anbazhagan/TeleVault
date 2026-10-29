@@ -65,4 +65,50 @@ class CaptionBuilderTest {
         assertTrue(caption.contains("📍 Path:\nphoto.jpg"))
         assertTrue(caption.contains("#device: Private"))
     }
+
+    @Test
+    fun testMachineTagBuildAndParse() {
+        val hash = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        val size = 5242880L
+        val tag = CaptionBuilder.buildMachineTag(hash, size)
+        
+        // Format: tv:v1:<first-32-chars-of-hash>:<size>
+        assertTrue(tag.startsWith("tv:v1:e3b0c44298fc1c149afbf4c8996fb924:5242880"))
+
+        val parsed = CaptionBuilder.parseMachineTag("Some user description\n\n$tag")
+        org.junit.Assert.assertNotNull(parsed)
+        org.junit.Assert.assertEquals("e3b0c44298fc1c149afbf4c8996fb924", parsed?.sha256Prefix)
+        org.junit.Assert.assertEquals(5242880L, parsed?.sizeBytes)
+
+        // Invalid tags return null
+        org.junit.Assert.assertNull(CaptionBuilder.parseMachineTag("No tag here"))
+        org.junit.Assert.assertNull(CaptionBuilder.parseMachineTag("tv:v1:short:100"))
+        org.junit.Assert.assertNull(CaptionBuilder.parseMachineTag(null))
+    }
+
+    @Test
+    fun testCaptionPreservesMachineTagWhenTruncated() {
+        val longPath = "A/".repeat(600) + "image.jpg"
+        val vars = CaptionVariables(
+            fileName = "image.jpg",
+            relativePath = longPath,
+            fileSizeBytes = 123456L,
+            width = 1920,
+            height = 1080,
+            dateTakenEpochMs = 1728691200000L,
+            dateAddedEpochMs = 1728691250000L,
+            extension = "jpg",
+            topicName = "Camera",
+            deviceShortId = "dev01",
+            deviceModel = "TestPhone",
+            sha256Hash = "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
+        )
+
+        val caption = CaptionBuilder.buildCaption(vars, maxLength = 1024)
+        assertTrue(caption.length <= 1024)
+        val parsed = CaptionBuilder.parseMachineTag(caption)
+        org.junit.Assert.assertNotNull(parsed)
+        org.junit.Assert.assertEquals("abcdef0123456789abcdef0123456789", parsed?.sha256Prefix)
+        org.junit.Assert.assertEquals(123456L, parsed?.sizeBytes)
+    }
 }

@@ -46,4 +46,10 @@ interface MediaFileDao {
 
     @Query("UPDATE media_files SET isUploaded = 1, uploadedAtEpochMs = :uploadedAt, telegramMessageId = :msgId, telegramFileId = :fileId WHERE id = :id")
     suspend fun markUploaded(id: String, uploadedAt: Long, msgId: Long?, fileId: String?)
+
+    @Query("SELECT * FROM media_files WHERE sha256Hash LIKE :prefix || '%' AND fileSizeBytes = :sizeBytes LIMIT 1")
+    suspend fun findBySha256PrefixAndSize(prefix: String, sizeBytes: Long): MediaFileEntity?
+
+    @Query("SELECT * FROM media_files WHERE fileName = :fileName AND fileSizeBytes = :sizeBytes LIMIT 1")
+    suspend fun findByFileNameAndSize(fileName: String, sizeBytes: Long): MediaFileEntity?
 }

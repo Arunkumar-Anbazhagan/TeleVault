@@ -58,6 +58,22 @@ object RuleClassifier {
             destinationType = DestinationType.TELEGRAM_TOPIC
         ),
         RuleEntity(
+            priority = 45,
+            name = "Telegram Media",
+            pathPattern = "(?i).*telegram.*",
+            filenamePattern = null,
+            destinationTopic = "Telegram",
+            destinationType = DestinationType.TELEGRAM_TOPIC
+        ),
+        RuleEntity(
+            priority = 48,
+            name = "Pictures",
+            pathPattern = "(?i).*(pictures|images).*",
+            filenamePattern = null,
+            destinationTopic = "Pictures",
+            destinationType = DestinationType.TELEGRAM_TOPIC
+        ),
+        RuleEntity(
             priority = 50,
             name = "Instagram",
             pathPattern = null,
@@ -107,7 +123,10 @@ object RuleClassifier {
         val defaultTopic = when {
             file.mimeType.startsWith("video/") -> "Videos"
             file.relativePath.contains("Screenshot", ignoreCase = true) || file.fileName.contains("Screenshot", ignoreCase = true) -> "Screenshots"
+            file.relativePath.contains("WhatsApp", ignoreCase = true) || file.fileName.contains("WhatsApp", ignoreCase = true) -> "WhatsApp"
+            file.relativePath.contains("Telegram", ignoreCase = true) || file.fileName.contains("Telegram", ignoreCase = true) -> "Telegram"
             file.relativePath.contains("Camera", ignoreCase = true) || file.fileName.startsWith("IMG_", ignoreCase = true) || file.fileName.startsWith("PXL_", ignoreCase = true) -> "Camera"
+            file.relativePath.contains("Pictures", ignoreCase = true) -> "Pictures"
             file.mimeType.startsWith("image/") -> "Photos"
             else -> "Files"
         }
