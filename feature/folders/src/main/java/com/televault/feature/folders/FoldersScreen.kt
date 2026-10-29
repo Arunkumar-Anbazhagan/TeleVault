@@ -1,10 +1,17 @@
 package com.televault.feature.folders
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -15,6 +22,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -26,14 +34,12 @@ import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Rule
-import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -41,6 +47,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -51,11 +58,27 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.hilt.navigation.compose.hiltViewModel
-import com.televault.core.common.model.DestinationType
+import com.televault.core.data.database.entity.FolderEntity
+import com.televault.core.data.database.entity.RuleEntity
+import com.televault.core.ui.component.TeleVaultTopBar
+import com.televault.core.ui.theme.BorderHighlight
+import com.televault.core.ui.theme.BorderSubtle
+import com.televault.core.ui.theme.CardShape
+import com.televault.core.ui.theme.CyanSecondary
+import com.televault.core.ui.theme.DialogShape
+import com.televault.core.ui.theme.ObsidianSurfaceElevated
+import com.televault.core.ui.theme.TeleVaultDimens
+import com.televault.core.ui.theme.VioletPrimary
+import com.televault.core.ui.theme.semanticColors
 
 @Composable
 fun FoldersScreen(
@@ -63,8 +86,54 @@ fun FoldersScreen(
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val scrollState = rememberScrollState()
+    val context = LocalContext.current
 
     var showAddRuleDialog by remember { mutableStateOf(false) }
+
+    // Required media permissions based on Android API level
+    val requiredPermissions = remember {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            listOf(
+                Manifest.permission.READ_MEDIA_IMAGES,
+                Manifest.permission.READ_MEDIA_VIDEO,
+                Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED
+            )
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            listOf(
+                Manifest.permission.READ_MEDIA_IMAGES,
+                Manifest.permission.READ_MEDIA_VIDEO
+            )
+        } else {
+            listOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+        }
+    }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        val hasPermission = results.values.any { it }
+        if (hasPermission) {
+            viewModel.runScan()
+        } else {
+            viewModel.onPermissionDenied()
+        }
+    }
+
+    val onScanClicked: () -> Unit = {
+        val hasPermission = requiredPermissions.any { perm ->
+            ContextCompat.checkSelfPermission(context, perm) == PackageManager.PERMISSION_GRANTED
+        }
+        if (hasPermission) {
+            viewModel.runScan()
+        } else {
+            val permissionsToRequest = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                requiredPermissions + listOf(Manifest.permission.POST_NOTIFICATIONS)
+            } else {
+                requiredPermissions
+            }
+            permissionLauncher.launch(permissionsToRequest.toTypedArray())
+        }
+    }
 
     // SAF folder picker launcher
     val safPickerLauncher = rememberLauncherForActivityResult(
@@ -79,332 +148,538 @@ fun FoldersScreen(
         modifier = Modifier.fillMaxSize(),
         color = MaterialTheme.colorScheme.background
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(20.dp)
-                .verticalScroll(scrollState)
-        ) {
-            // Header
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column {
-                    Text("Folders & Rules", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
-                    Text("Source directories & automated classification", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-
-                Button(
-                    onClick = viewModel::runScan,
-                    enabled = !uiState.isScanning
-                ) {
-                    if (uiState.isScanning) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Scanning...")
-                    } else {
-                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Scan Now")
-                    }
-                }
-            }
-
-            if (uiState.scanProgressText.isNotBlank()) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(uiState.scanProgressText, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-            }
-
-            Spacer(modifier = Modifier.height(24.dp))
-
-            // 1. Interactive Rule Tester ("Which topic would this file go to?")
-            ElevatedCard(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Psychology, contentDescription = null, tint = MaterialTheme.colorScheme.onSecondaryContainer)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Which topic would this file go to?", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    }
-
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text("Test any path or filename to see instant routing resolution:", style = MaterialTheme.typography.bodySmall)
-
-                    Spacer(modifier = Modifier.height(12.dp))
-                    OutlinedTextField(
-                        value = uiState.testFilePath,
-                        onValueChange = viewModel::onTestPathChanged,
-                        label = { Text("Sample File Path / Name") },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true
-                    )
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    if (uiState.testResult != null) {
-                        val res = uiState.testResult!!
-                        Card(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(12.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-                        ) {
-                            Column(modifier = Modifier.padding(12.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Color(0xFF2E7D32))
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text("Destination Topic: ", style = MaterialTheme.typography.bodyMedium)
-                                    Text(res.destinationTopic, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                                }
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = if (res.matchedRuleName != null) "Matched Rule: ${res.matchedRuleName}" else "No custom rule matched (Used default fallback)",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                if (res.isEncrypted) {
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.tertiary)
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text("Encrypted with Tink AES-256-GCM before upload", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary)
-                                    }
-                                }
-                                if (res.destinationType == DestinationType.WHATSAPP_SHARE_SHEET) {
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(14.dp), tint = Color(0xFF2E7D32))
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text("Destination: WhatsApp System Share Sheet", style = MaterialTheme.typography.labelSmall, color = Color(0xFF2E7D32))
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(24.dp))
-
-            // 2. Source Folders Section
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("Source Folders", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                OutlinedButton(onClick = { safPickerLauncher.launch(null) }) {
-                    Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Add Folder via SAF")
-                }
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
-            ) {
-                Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Folder, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Device MediaStore (Standard)", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                        Text("DCIM, Camera, Screenshots, WhatsApp Media (Always Scanned)", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-            }
-
-            uiState.folders.forEach { folder ->
-                Spacer(modifier = Modifier.height(8.dp))
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+        Column(modifier = Modifier.fillMaxSize()) {
+            // TopBar
+            TeleVaultTopBar(
+                title = "Folders & Rules",
+                subtitle = "Monitored directories & automated topic routing",
+                actions = {
+                    Button(
+                        onClick = onScanClicked,
+                        enabled = !uiState.isScanning,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = VioletPrimary,
+                            contentColor = Color.White
+                        )
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                            Icon(Icons.Default.FolderOpen, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column {
-                                Text(folder.displayName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                                Text("Recursive scan enabled", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        }
-                        IconButton(onClick = { viewModel.removeFolder(folder.id) }) {
-                            Icon(Icons.Default.Delete, contentDescription = "Delete", tint = MaterialTheme.colorScheme.error)
+                        if (uiState.isScanning) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
+                            Spacer(modifier = Modifier.width(TeleVaultDimens.Space6))
+                            Text("Scanning...")
+                        } else {
+                            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(TeleVaultDimens.Space4))
+                            Text("Scan Now", fontWeight = FontWeight.Bold)
                         }
                     }
                 }
-            }
+            )
 
-            Spacer(modifier = Modifier.height(28.dp))
-
-            // 3. Classification Rules Section
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(scrollState)
+                    .padding(horizontal = TeleVaultDimens.Space16, vertical = TeleVaultDimens.Space8)
             ) {
-                Text("Classification Rules", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                OutlinedButton(onClick = { showAddRuleDialog = true }) {
-                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Add Rule")
-                }
-            }
+                // Scan Progress Status Banner
+                if (uiState.scanProgressText.isNotBlank()) {
+                    val isError = uiState.scanProgressText.startsWith("Scan error", ignoreCase = true) ||
+                            uiState.scanProgressText.startsWith("Storage permission", ignoreCase = true)
 
-            Spacer(modifier = Modifier.height(8.dp))
+                    val statusBg = if (isError) MaterialTheme.semanticColors.errorContainer else MaterialTheme.colorScheme.primaryContainer
+                    val statusColor = if (isError) MaterialTheme.semanticColors.error else VioletPrimary
 
-            uiState.rules.forEach { rule ->
-                Spacer(modifier = Modifier.height(8.dp))
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
-                ) {
-                    Column(modifier = Modifier.padding(14.dp)) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = statusBg,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Default.Rule, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(rule.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            if (uiState.isScanning) {
+                                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = statusColor)
+                                Spacer(modifier = Modifier.width(TeleVaultDimens.Space8))
+                            } else if (isError) {
+                                Icon(Icons.Default.Warning, contentDescription = null, modifier = Modifier.size(16.dp), tint = statusColor)
+                                Spacer(modifier = Modifier.width(TeleVaultDimens.Space8))
+                            } else {
+                                Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp), tint = statusColor)
+                                Spacer(modifier = Modifier.width(TeleVaultDimens.Space8))
                             }
-                            IconButton(onClick = { viewModel.deleteRule(rule.id) }) {
-                                Icon(Icons.Default.Delete, contentDescription = "Delete Rule", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
-                            }
+                            Text(
+                                text = uiState.scanProgressText,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
                         }
+                    }
+                    Spacer(modifier = Modifier.height(TeleVaultDimens.Space16))
+                }
 
-                        Spacer(modifier = Modifier.height(4.dp))
+                // 1. Interactive Rule Routing Simulator ("Which topic would this file go to?")
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(CardShape)
+                        .background(ObsidianSurfaceElevated)
+                        .border(TeleVaultDimens.BorderThin, BorderHighlight, CardShape)
+                        .padding(TeleVaultDimens.Space16)
+                ) {
+                    Column {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("Topic: ", style = MaterialTheme.typography.labelMedium)
-                            Text(rule.destinationTopic, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                            if (rule.isEncrypted) {
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Icon(Icons.Default.Lock, contentDescription = "Encrypted", modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.tertiary)
-                                Text(" Encrypted", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary)
-                            }
+                            Icon(Icons.Default.Psychology, contentDescription = null, tint = VioletPrimary, modifier = Modifier.size(20.dp))
+                            Spacer(modifier = Modifier.width(TeleVaultDimens.Space8))
+                            Text(
+                                text = "Rule Router Simulator",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
                         }
 
-                        if (!rule.pathPattern.isNullOrBlank()) {
-                            Text("Path Match: ${rule.pathPattern}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        if (!rule.filenamePattern.isNullOrBlank()) {
-                            Text("Filename Match: ${rule.filenamePattern}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Spacer(modifier = Modifier.height(TeleVaultDimens.Space6))
+                        Text(
+                            text = "Test sample path to see instant topic resolution:",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
+                        Spacer(modifier = Modifier.height(TeleVaultDimens.Space12))
+
+                        OutlinedTextField(
+                            value = uiState.testFilePath,
+                            onValueChange = viewModel::onTestPathChanged,
+                            label = { Text("Sample File Path / Name") },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true
+                        )
+
+                        if (uiState.testResult != null) {
+                            val res = uiState.testResult!!
+                            Spacer(modifier = Modifier.height(TeleVaultDimens.Space12))
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.padding(TeleVaultDimens.Space12)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(Icons.Default.CheckCircle, contentDescription = null, tint = MaterialTheme.semanticColors.success, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(TeleVaultDimens.Space6))
+                                        Text("Destination Topic: ", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text(
+                                            text = "#${res.destinationTopic}",
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = VioletPrimary
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.height(TeleVaultDimens.Space4))
+                                    Text(
+                                        text = if (res.matchedRuleName != null) "Matched Rule: ${res.matchedRuleName}" else "No custom rule matched (Default fallback)",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    if (res.isEncrypted) {
+                                        Spacer(modifier = Modifier.height(TeleVaultDimens.Space4))
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(13.dp), tint = MaterialTheme.semanticColors.warning)
+                                            Spacer(modifier = Modifier.width(TeleVaultDimens.Space4))
+                                            Text("Encrypted before upload", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.semanticColors.warning)
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
-            }
 
-            Spacer(modifier = Modifier.height(32.dp))
+                Spacer(modifier = Modifier.height(TeleVaultDimens.Space24))
+
+                // 2. Monitored Storage Folders Section
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text("Monitored Folders", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                        Text("SAF Tree Directories (${uiState.folders.size})", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+
+                    OutlinedButton(
+                        onClick = { safPickerLauncher.launch(null) },
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(TeleVaultDimens.Space4))
+                        Text("Add Folder")
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(TeleVaultDimens.Space8))
+
+                if (uiState.folders.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(CardShape)
+                            .background(ObsidianSurfaceElevated)
+                            .padding(TeleVaultDimens.Space20),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "No custom SAF folders added. Default MediaStore media (Camera, Pictures, Movies) are scanned automatically.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(TeleVaultDimens.Space8)) {
+                        uiState.folders.forEach { folder ->
+                            FolderCard(
+                                folder = folder,
+                                onDelete = { viewModel.removeFolder(folder.id) }
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(TeleVaultDimens.Space24))
+
+                // 3. Auto-Classification Rules Section ("IF pattern THEN topic")
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text("Auto-Classification Rules", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                        Text("${uiState.rules.size} routing rules configured", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(TeleVaultDimens.Space6)) {
+                        IconButton(onClick = viewModel::syncAllRuleTopics) {
+                            Icon(Icons.Default.Sync, contentDescription = "Sync Topics", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                        }
+                        Button(
+                            onClick = { showAddRuleDialog = true },
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = VioletPrimary)
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(TeleVaultDimens.Space4))
+                            Text("Add Rule", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(TeleVaultDimens.Space8))
+
+                // Readable "IF pattern THEN topic" Rules List
+                Column(verticalArrangement = Arrangement.spacedBy(TeleVaultDimens.Space12)) {
+                    uiState.rules.forEach { rule ->
+                        RuleIfThenCard(
+                            rule = rule,
+                            onDelete = { viewModel.deleteRule(rule.id) }
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(TeleVaultDimens.Space32))
+            }
         }
     }
 
+    // Redesigned AddRuleDialog
     if (showAddRuleDialog) {
         AddRuleDialog(
             onDismiss = { showAddRuleDialog = false },
-            onConfirm = { name, path, filePattern, mime, topic, encrypted, destType ->
-                viewModel.addRule(name, path, filePattern, mime, topic, encrypted, destType)
+            onConfirm = { name, pattern, topic, encrypt ->
+                viewModel.addRule(
+                    name = name,
+                    pathPattern = pattern,
+                    filenamePattern = null,
+                    mimePattern = null,
+                    destinationTopic = topic,
+                    isEncrypted = encrypt
+                )
                 showAddRuleDialog = false
             }
         )
     }
 }
 
+/**
+ * Readable "IF pattern THEN topic" Rule Card
+ */
+@Composable
+private fun RuleIfThenCard(
+    rule: RuleEntity,
+    onDelete: () -> Unit
+) {
+    val pattern = rule.pathPattern ?: rule.filenamePattern ?: rule.mimeTypePattern ?: ".*"
+    val isDefault = rule.id <= 0
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(CardShape)
+            .background(ObsidianSurfaceElevated)
+            .border(TeleVaultDimens.BorderThin, BorderSubtle, CardShape)
+            .padding(TeleVaultDimens.Space16)
+    ) {
+        Column {
+            // Header Row: Rule Name & Actions
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = rule.name,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (isDefault) {
+                        Spacer(modifier = Modifier.width(TeleVaultDimens.Space6))
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant
+                        ) {
+                            Text(
+                                text = "SYSTEM",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
+
+                if (!isDefault) {
+                    IconButton(onClick = onDelete) {
+                        Icon(Icons.Default.Delete, contentDescription = "Delete", tint = MaterialTheme.semanticColors.error, modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(TeleVaultDimens.Space12))
+
+            // Readable "IF pattern THEN topic" Block
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(TeleVaultDimens.Space12)) {
+                    // IF row
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "IF",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = CyanSecondary
+                        )
+                        Spacer(modifier = Modifier.width(TeleVaultDimens.Space6))
+                        Text(
+                            text = "path matches ",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = pattern,
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(TeleVaultDimens.Space6))
+
+                    // THEN row
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "THEN",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = VioletPrimary
+                        )
+                        Spacer(modifier = Modifier.width(TeleVaultDimens.Space6))
+                        Text(
+                            text = "route to ",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = VioletPrimary.copy(alpha = 0.2f)
+                        ) {
+                            Text(
+                                text = "#${rule.destinationTopic}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = VioletPrimary,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                        if (rule.isEncrypted) {
+                            Spacer(modifier = Modifier.width(TeleVaultDimens.Space8))
+                            Icon(Icons.Default.Lock, contentDescription = "Encrypted", tint = MaterialTheme.semanticColors.warning, modifier = Modifier.size(13.dp))
+                            Spacer(modifier = Modifier.width(2.dp))
+                            Text("Encrypted", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.semanticColors.warning)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FolderCard(
+    folder: FolderEntity,
+    onDelete: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(CardShape)
+            .background(ObsidianSurfaceElevated)
+            .border(TeleVaultDimens.BorderThin, BorderSubtle, CardShape)
+            .padding(TeleVaultDimens.Space12)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                Surface(
+                    shape = CircleShape,
+                    color = VioletPrimary.copy(alpha = 0.2f),
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(Icons.Default.Folder, contentDescription = null, tint = VioletPrimary, modifier = Modifier.size(18.dp))
+                    }
+                }
+
+                Spacer(modifier = Modifier.width(TeleVaultDimens.Space12))
+
+                Column {
+                    Text(
+                        text = folder.displayName,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = folder.treeUri,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            IconButton(onClick = onDelete) {
+                Icon(Icons.Default.Delete, contentDescription = "Delete", tint = MaterialTheme.semanticColors.error, modifier = Modifier.size(18.dp))
+            }
+        }
+    }
+}
+
 @Composable
 private fun AddRuleDialog(
     onDismiss: () -> Unit,
-    onConfirm: (name: String, path: String?, filePattern: String?, mime: String?, topic: String, encrypted: Boolean, destType: DestinationType) -> Unit
+    onConfirm: (name: String, pattern: String, topic: String, encrypt: Boolean) -> Unit
 ) {
     var name by remember { mutableStateOf("") }
-    var pathPattern by remember { mutableStateOf("") }
-    var filenamePattern by remember { mutableStateOf("") }
-    var destinationTopic by remember { mutableStateOf("") }
-    var isEncrypted by remember { mutableStateOf(false) }
-    var isWhatsAppShare by remember { mutableStateOf(false) }
+    var pattern by remember { mutableStateOf("") }
+    var topic by remember { mutableStateOf("") }
+    var encrypt by remember { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Add Classification Rule", fontWeight = FontWeight.Bold) },
+        shape = DialogShape,
+        containerColor = ObsidianSurfaceElevated,
+        title = {
+            Text("Add Routing Rule", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        },
         text = {
-            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+            Column(verticalArrangement = Arrangement.spacedBy(TeleVaultDimens.Space12)) {
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
-                    label = { Text("Rule Name (e.g. Invoices)") },
-                    modifier = Modifier.fillMaxWidth()
+                    label = { Text("Rule Name (e.g. Cinema Movies)") },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true
                 )
-                Spacer(modifier = Modifier.height(8.dp))
+
                 OutlinedTextField(
-                    value = destinationTopic,
-                    onValueChange = { destinationTopic = it },
-                    label = { Text("Destination Topic (e.g. Receipts)") },
-                    modifier = Modifier.fillMaxWidth()
+                    value = pattern,
+                    onValueChange = { pattern = it },
+                    label = { Text("Regex Pattern (e.g. (?i).*movies.*)") },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true
                 )
-                Spacer(modifier = Modifier.height(8.dp))
+
                 OutlinedTextField(
-                    value = pathPattern,
-                    onValueChange = { pathPattern = it },
-                    label = { Text("Folder Path Pattern (Regex or blank)") },
-                    modifier = Modifier.fillMaxWidth()
+                    value = topic,
+                    onValueChange = { topic = it },
+                    label = { Text("Destination Topic Name (e.g. Movies)") },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true
                 )
-                Spacer(modifier = Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = filenamePattern,
-                    onValueChange = { filenamePattern = it },
-                    label = { Text("Filename Pattern (e.g. invoice_* or blank)") },
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(modifier = Modifier.height(12.dp))
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Encrypt with Tink AES-256-GCM")
-                    Switch(checked = isEncrypted, onCheckedChange = { isEncrypted = it })
-                }
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Send via WhatsApp Share Sheet")
-                        Text("(Unofficial fallback; bot chats are Telegram)", style = MaterialTheme.typography.labelSmall)
-                    }
-                    Switch(checked = isWhatsAppShare, onCheckedChange = { isWhatsAppShare = it })
+                    Text("Encrypt with AES-256-GCM", style = MaterialTheme.typography.bodySmall)
+                    Switch(
+                        checked = encrypt,
+                        onCheckedChange = { encrypt = it },
+                        colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = VioletPrimary)
+                    )
                 }
             }
         },
         confirmButton = {
             Button(
                 onClick = {
-                    val destType = if (isWhatsAppShare) DestinationType.WHATSAPP_SHARE_SHEET else DestinationType.TELEGRAM_TOPIC
-                    onConfirm(name, pathPattern, filenamePattern, null, destinationTopic, isEncrypted, destType)
+                    if (name.isNotBlank() && pattern.isNotBlank() && topic.isNotBlank()) {
+                        onConfirm(name, pattern, topic, encrypt)
+                    }
                 },
-                enabled = name.isNotBlank() && destinationTopic.isNotBlank()
+                enabled = name.isNotBlank() && pattern.isNotBlank() && topic.isNotBlank(),
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = VioletPrimary)
             ) {
-                Text("Add Rule")
+                Text("Save Rule", fontWeight = FontWeight.Bold)
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            TextButton(onClick = onDismiss) {
+                Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
     )
 }
