@@ -4,8 +4,12 @@ import android.Manifest
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,22 +21,27 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.VpnKey
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -42,7 +51,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -54,12 +65,29 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.televault.core.telegram.tdlib.TdLibAuthState
+import com.televault.core.ui.component.PrimaryButton
+import com.televault.core.ui.theme.BorderHighlight
+import com.televault.core.ui.theme.BorderSubtle
+import com.televault.core.ui.theme.CardShape
+import com.televault.core.ui.theme.CyanSecondary
+import com.televault.core.ui.theme.ObsidianBlack
+import com.televault.core.ui.theme.ObsidianSurfaceElevated
+import com.televault.core.ui.theme.ObsidianSurfaceHigh
+import com.televault.core.ui.theme.TeleVaultDimens
+import com.televault.core.ui.theme.TeleVaultGradients
+import com.televault.core.ui.theme.VioletPrimary
+import com.televault.core.ui.theme.semanticColors
+import com.televault.core.ui.util.springPressFeedback
 
 @Composable
 fun OnboardingScreen(
@@ -68,7 +96,6 @@ fun OnboardingScreen(
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val scrollState = rememberScrollState()
-
     var permissionsGranted by remember { mutableStateOf(false) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -84,56 +111,91 @@ fun OnboardingScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(24.dp)
-                .verticalScroll(scrollState),
+                .statusBarsPadding()
+                .verticalScroll(scrollState)
+                .padding(horizontal = TeleVaultDimens.Space20, vertical = TeleVaultDimens.Space16),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(TeleVaultDimens.Space16))
 
-            Icon(
-                imageVector = Icons.Default.CloudUpload,
-                contentDescription = null,
-                modifier = Modifier.size(64.dp),
-                tint = MaterialTheme.colorScheme.primary
-            )
+            // Cinematic Hero Brand Header
+            Box(
+                modifier = Modifier
+                    .size(96.dp)
+                    .background(TeleVaultGradients.AmbientGlow, CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = VioletPrimary.copy(alpha = 0.2f),
+                    modifier = Modifier.size(68.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Default.CloudUpload,
+                            contentDescription = null,
+                            tint = VioletPrimary,
+                            modifier = Modifier.size(36.dp)
+                        )
+                    }
+                }
+            }
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(TeleVaultDimens.Space12))
 
             Text(
-                text = "Welcome to TeleVault",
-                style = MaterialTheme.typography.headlineMedium,
-                fontWeight = FontWeight.Bold,
+                text = "TeleVault",
+                style = MaterialTheme.typography.displayMedium,
+                fontWeight = FontWeight.ExtraBold,
                 color = MaterialTheme.colorScheme.onBackground
             )
 
             Text(
-                text = "Automated, parallel Telegram media vault & classifier",
+                text = "Automated, private movie & media cloud vault",
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
             )
 
-            Spacer(modifier = Modifier.height(20.dp))
+            Spacer(modifier = Modifier.height(TeleVaultDimens.Space24))
 
-            // 1. Permission Strategy Card
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+            // 1. Permission Access Card
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(CardShape)
+                    .background(ObsidianSurfaceElevated)
+                    .border(TeleVaultDimens.BorderThin, BorderSubtle, CardShape)
+                    .padding(TeleVaultDimens.Space16)
             ) {
-                Column(modifier = Modifier.padding(16.dp)) {
+                Column {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Security, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Privacy-First Storage Access", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        Icon(
+                            imageVector = Icons.Default.Security,
+                            contentDescription = null,
+                            tint = if (permissionsGranted) MaterialTheme.semanticColors.success else VioletPrimary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(TeleVaultDimens.Space8))
+                        Text(
+                            text = "Storage & Media Access",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
                     }
-                    Spacer(modifier = Modifier.height(8.dp))
+
+                    Spacer(modifier = Modifier.height(TeleVaultDimens.Space8))
+
                     Text(
-                        text = "TeleVault uses Android MediaStore and persisted Storage Access Framework (SAF) tree folders. We strictly do NOT request invasive 'All Files Access' (MANAGE_EXTERNAL_STORAGE), protecting your privacy and ensuring Google Play compliance.",
+                        text = "TeleVault uses Android MediaStore and SAF tree folder scopes. Zero invasive permissions requested.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Button(
+
+                    Spacer(modifier = Modifier.height(TeleVaultDimens.Space12))
+
+                    OutlinedButton(
                         onClick = {
                             val perms = mutableListOf<String>()
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -151,478 +213,399 @@ fun OnboardingScreen(
                             }
                             permissionLauncher.launch(perms.toTypedArray())
                         },
+                        shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text(if (permissionsGranted) "Permissions Granted ✓" else "Grant Media & Notification Permissions")
+                        if (permissionsGranted) {
+                            Icon(Icons.Default.CheckCircle, contentDescription = null, tint = MaterialTheme.semanticColors.success, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(TeleVaultDimens.Space6))
+                            Text("Permissions Granted ✓", color = MaterialTheme.semanticColors.success)
+                        } else {
+                            Text("Grant Media Permissions")
+                        }
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(20.dp))
+            Spacer(modifier = Modifier.height(TeleVaultDimens.Space20))
 
-            // 2. Engine Mode Chooser
+            // 2. Connection Mode Chooser
             Text(
-                text = "Choose Connection Method",
-                style = MaterialTheme.typography.titleLarge,
+                text = "Choose Connection Protocol",
+                style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.align(Alignment.Start)
             )
-            Spacer(modifier = Modifier.height(8.dp))
 
-            // Mode Option 1: Bot Pool Mode
-            Card(
+            Spacer(modifier = Modifier.height(TeleVaultDimens.Space8))
+
+            // Option A: User Account Mode (MTProto - Unlimited)
+            val isUserMode = uiState.connectionMode == "USER_ACCOUNT"
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .clickable { viewModel.setConnectionMode("BOT_POOL") },
-                shape = RoundedCornerShape(16.dp),
-                border = if (uiState.connectionMode == "BOT_POOL") BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
-                colors = CardDefaults.cardColors(
-                    containerColor = if (uiState.connectionMode == "BOT_POOL") MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f) else MaterialTheme.colorScheme.surfaceVariant
-                )
-            ) {
-                Row(
-                    modifier = Modifier.padding(16.dp),
-                    verticalAlignment = Alignment.Top
-                ) {
-                    RadioButton(
-                        selected = uiState.connectionMode == "BOT_POOL",
-                        onClick = { viewModel.setConnectionMode("BOT_POOL") }
+                    .clip(CardShape)
+                    .background(if (isUserMode) VioletPrimary.copy(alpha = 0.12f) else ObsidianSurfaceElevated)
+                    .border(
+                        TeleVaultDimens.BorderThin,
+                        if (isUserMode) VioletPrimary else BorderSubtle,
+                        CardShape
                     )
-                    Spacer(modifier = Modifier.width(8.dp))
+                    .springPressFeedback(onClick = { viewModel.setConnectionMode("USER_ACCOUNT") })
+                    .padding(TeleVaultDimens.Space16)
+            ) {
+                Row(verticalAlignment = Alignment.Top) {
+                    RadioButton(
+                        selected = isUserMode,
+                        onClick = { viewModel.setConnectionMode("USER_ACCOUNT") },
+                        colors = RadioButtonDefaults.colors(selectedColor = VioletPrimary)
+                    )
+                    Spacer(modifier = Modifier.width(TeleVaultDimens.Space8))
                     Column {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.SmartToy, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Telegram Bot Pool Mode", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        }
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = "Fast setup with Bot Tokens & Forum Topics. Best for photos & media under 50 MB. Enhanced with resilient DNS-over-HTTPS fallback.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            // Mode Option 2: User Account Mode (TeleDrive / MTProto)
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .clickable { viewModel.setConnectionMode("USER_ACCOUNT") },
-                shape = RoundedCornerShape(16.dp),
-                border = if (uiState.connectionMode == "USER_ACCOUNT") BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
-                colors = CardDefaults.cardColors(
-                    containerColor = if (uiState.connectionMode == "USER_ACCOUNT") MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f) else MaterialTheme.colorScheme.surfaceVariant
-                )
-            ) {
-                Row(
-                    modifier = Modifier.padding(16.dp),
-                    verticalAlignment = Alignment.Top
-                ) {
-                    RadioButton(
-                        selected = uiState.connectionMode == "USER_ACCOUNT",
-                        onClick = { viewModel.setConnectionMode("USER_ACCOUNT") }
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Column {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Person, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("User Account Mode (No Size Limits)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        }
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = "Sign in directly with your Telegram account (TeleDrive approach). Direct MTProto protocol. Upload files up to 2 GB (4 GB Premium) with zero Bot API restrictions!",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(20.dp))
-
-            // DYNAMIC ENGINE SETUP CARDS
-            if (uiState.connectionMode == "BOT_POOL") {
-                // 3. Telegram Group Setup Card
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
-                ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Folder, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Telegram Supergroup Setup", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                        }
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(
-                            text = "1. Create a Telegram Supergroup and enable 'Topics'.\n" +
-                                    "2. Add your bot(s) as Admins with Post, Manage Topics, and Pin permissions.\n" +
-                                    "3. Paste the Chat ID (starts with -100) below.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-
-                        Spacer(modifier = Modifier.height(12.dp))
-
-                        OutlinedTextField(
-                            value = uiState.supergroupId,
-                            onValueChange = viewModel::onSupergroupIdChanged,
-                            label = { Text("Supergroup Chat ID (e.g. -1001234567890)") },
-                            modifier = Modifier.fillMaxWidth(),
-                            singleLine = true
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(16.dp))
-
-                // 4. Bot Token Setup Card
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
-                ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Key, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Add Initial Bot Token", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                        }
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(
-                            text = "Created via @BotFather. Multiple bot tokens can be added later in the Bots tab for parallel uploading.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-
-                        Spacer(modifier = Modifier.height(12.dp))
-
-                        OutlinedTextField(
-                            value = uiState.botToken,
-                            onValueChange = viewModel::onBotTokenChanged,
-                            label = { Text("Bot Token (e.g. 123456:ABC-DEF...)") },
-                            modifier = Modifier.fillMaxWidth(),
-                            singleLine = true
-                        )
-
-                        Spacer(modifier = Modifier.height(12.dp))
-
-                        OutlinedButton(
-                            onClick = viewModel::validateAndAddBot,
-                            modifier = Modifier.fillMaxWidth(),
-                            enabled = !uiState.isValidating && uiState.botToken.isNotBlank()
-                        ) {
-                            if (uiState.isValidating) {
-                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text("Validating with Telegram...")
-                            } else {
-                                Text("Validate & Connect Bot")
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(8.dp))
-
-                        OutlinedButton(
-                            onClick = viewModel::testConnection,
-                            modifier = Modifier.fillMaxWidth(),
-                            enabled = !uiState.isTestingConnection && uiState.botToken.isNotBlank() && uiState.supergroupId.isNotBlank()
-                        ) {
-                            if (uiState.isTestingConnection) {
-                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text("Sending test message...")
-                            } else {
-                                Text("Send Test Message to Group 🚀")
-                            }
-                        }
-
-                        if (uiState.testResult != null) {
-                            Spacer(modifier = Modifier.height(8.dp))
                             Text(
-                                text = "✓ " + uiState.testResult!!,
-                                color = MaterialTheme.colorScheme.primary,
-                                style = MaterialTheme.typography.bodySmall,
-                                fontWeight = FontWeight.Bold
+                                text = "MTProto User Account",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
                             )
-                        }
-
-                        if (uiState.testError != null) {
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Text(
-                                text = uiState.testError!!,
-                                color = MaterialTheme.colorScheme.error,
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                        }
-
-                        if (uiState.validatedBot != null) {
-                            Spacer(modifier = Modifier.height(12.dp))
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(8.dp))
-                                    .padding(8.dp)
+                            Spacer(modifier = Modifier.width(TeleVaultDimens.Space6))
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = VioletPrimary.copy(alpha = 0.25f)
                             ) {
-                                Icon(Icons.Default.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Column {
-                                    Text("@${uiState.validatedBot!!.username} Connected!", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
-                                    Text("Can Post: ${uiState.validatedBot!!.canPostMessages} · Topics: ${uiState.validatedBot!!.canManageTopics} · Pin: ${uiState.validatedBot!!.canPinMessages}", style = MaterialTheme.typography.labelSmall)
-                                }
+                                Text(
+                                    text = "2 / 4 GB",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = VioletPrimary,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
                             }
                         }
-
-                        if (uiState.validationError != null) {
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Text(
-                                text = uiState.validationError!!,
-                                color = MaterialTheme.colorScheme.error,
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                        }
-                    }
-                }
-            } else {
-                // USER ACCOUNT (MTPROTO) SETUP
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
-                ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Key, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Telegram API Credentials", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                        }
-                        Spacer(modifier = Modifier.height(8.dp))
+                        Spacer(modifier = Modifier.height(TeleVaultDimens.Space4))
                         Text(
-                            text = "Obtain free API ID & API Hash from https://my.telegram.org under 'API development tools'. This connects directly to Telegram Data Centers.",
+                            text = "Direct Telegram client session. High-speed upload up to 2 GB (4 GB Premium) with no Bot API restrictions.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-
-                        Spacer(modifier = Modifier.height(12.dp))
-
-                        OutlinedTextField(
-                            value = uiState.apiId,
-                            onValueChange = viewModel::onApiIdChanged,
-                            label = { Text("App API ID (e.g. 1234567)") },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            modifier = Modifier.fillMaxWidth(),
-                            singleLine = true
-                        )
-
-                        Spacer(modifier = Modifier.height(8.dp))
-
-                        OutlinedTextField(
-                            value = uiState.apiHash,
-                            onValueChange = viewModel::onApiHashChanged,
-                            label = { Text("App API Hash (e.g. 0123456789abcdef...)") },
-                            modifier = Modifier.fillMaxWidth(),
-                            singleLine = true
-                        )
-
-                        Spacer(modifier = Modifier.height(12.dp))
-
-                        OutlinedButton(
-                            onClick = viewModel::startTdLibAuth,
-                            modifier = Modifier.fillMaxWidth(),
-                            enabled = !uiState.isTdLibBusy && uiState.apiId.isNotBlank() && uiState.apiHash.isNotBlank()
-                        ) {
-                            if (uiState.isTdLibBusy && uiState.tdLibAuthState is TdLibAuthState.AwaitingParameters) {
-                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text("Connecting to Telegram...")
-                            } else {
-                                Text("Connect MTProto Client")
-                            }
-                        }
                     }
                 }
+            }
 
-                Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(TeleVaultDimens.Space12))
 
-                // MTProto Auth Flow Step Card
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
-                ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
+            // Option B: Bot Pool Mode
+            val isBotMode = uiState.connectionMode == "BOT_POOL"
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(CardShape)
+                    .background(if (isBotMode) VioletPrimary.copy(alpha = 0.12f) else ObsidianSurfaceElevated)
+                    .border(
+                        TeleVaultDimens.BorderThin,
+                        if (isBotMode) VioletPrimary else BorderSubtle,
+                        CardShape
+                    )
+                    .springPressFeedback(onClick = { viewModel.setConnectionMode("BOT_POOL") })
+                    .padding(TeleVaultDimens.Space16)
+            ) {
+                Row(verticalAlignment = Alignment.Top) {
+                    RadioButton(
+                        selected = isBotMode,
+                        onClick = { viewModel.setConnectionMode("BOT_POOL") },
+                        colors = RadioButtonDefaults.colors(selectedColor = VioletPrimary)
+                    )
+                    Spacer(modifier = Modifier.width(TeleVaultDimens.Space8))
+                    Column {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Account Login", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                text = "Telegram Bot Pool",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Spacer(modifier = Modifier.width(TeleVaultDimens.Space6))
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant
+                            ) {
+                                Text(
+                                    text = "50 MB",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
                         }
+                        Spacer(modifier = Modifier.height(TeleVaultDimens.Space4))
+                        Text(
+                            text = "Quick setup with Bot Tokens & Forum Topics. Best for photos and short clips under 50 MB.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
 
-                        Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(TeleVaultDimens.Space20))
 
+            // 3. Dynamic Protocol Configuration Card
+            if (uiState.connectionMode == "USER_ACCOUNT") {
+                // MTPROTO AUTH FLOW
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(CardShape)
+                        .background(ObsidianSurfaceElevated)
+                        .border(TeleVaultDimens.BorderThin, BorderSubtle, CardShape)
+                        .animateContentSize()
+                        .padding(TeleVaultDimens.Space20)
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         when (val state = uiState.tdLibAuthState) {
                             is TdLibAuthState.Uninitialized, is TdLibAuthState.AwaitingParameters -> {
                                 Text(
-                                    text = "Enter your API ID & Hash above and tap 'Connect MTProto Client' to initiate login.",
+                                    text = "API Credentials",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = "Get your free API ID & Hash from my.telegram.org under 'API development tools'.",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center
+                                )
+
+                                Spacer(modifier = Modifier.height(TeleVaultDimens.Space16))
+
+                                OutlinedTextField(
+                                    value = uiState.apiId,
+                                    onValueChange = viewModel::onApiIdChanged,
+                                    label = { Text("App API ID (e.g. 1234567)") },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth(),
+                                    singleLine = true
+                                )
+
+                                Spacer(modifier = Modifier.height(TeleVaultDimens.Space8))
+
+                                OutlinedTextField(
+                                    value = uiState.apiHash,
+                                    onValueChange = viewModel::onApiHashChanged,
+                                    label = { Text("App API Hash") },
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth(),
+                                    singleLine = true
+                                )
+
+                                Spacer(modifier = Modifier.height(TeleVaultDimens.Space16))
+
+                                PrimaryButton(
+                                    text = "Connect MTProto Client",
+                                    isLoading = uiState.isTdLibBusy,
+                                    onClick = viewModel::startTdLibAuth,
+                                    modifier = Modifier.fillMaxWidth()
                                 )
                             }
 
                             is TdLibAuthState.AwaitingPhoneNumber -> {
                                 Text(
-                                    text = "Enter your phone number in international format (+1234567890):",
-                                    style = MaterialTheme.typography.bodySmall
+                                    text = "Sign in to Telegram",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
-                                Spacer(modifier = Modifier.height(8.dp))
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = "Enter your phone number in international format (+1234567890):",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center
+                                )
+
+                                Spacer(modifier = Modifier.height(TeleVaultDimens.Space16))
+
                                 OutlinedTextField(
                                     value = uiState.phoneNumber,
                                     onValueChange = viewModel::onPhoneNumberChanged,
                                     label = { Text("Phone Number (+...)") },
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                                    shape = RoundedCornerShape(12.dp),
+                                    textStyle = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                                     modifier = Modifier.fillMaxWidth(),
                                     singleLine = true
                                 )
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Button(
+
+                                Spacer(modifier = Modifier.height(TeleVaultDimens.Space16))
+
+                                PrimaryButton(
+                                    text = "Send Verification Code",
+                                    isLoading = uiState.isTdLibBusy,
                                     onClick = viewModel::submitPhoneNumber,
-                                    modifier = Modifier.fillMaxWidth(),
-                                    enabled = !uiState.isTdLibBusy && uiState.phoneNumber.isNotBlank()
-                                ) {
-                                    if (uiState.isTdLibBusy) {
-                                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Text("Sending...")
-                                    } else {
-                                        Text("Send Verification Code")
-                                    }
-                                }
-                                Spacer(modifier = Modifier.height(6.dp))
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+
+                                Spacer(modifier = Modifier.height(TeleVaultDimens.Space8))
+
                                 OutlinedButton(
                                     onClick = viewModel::requestQrCode,
+                                    shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Icon(Icons.Default.QrCodeScanner, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Spacer(modifier = Modifier.width(TeleVaultDimens.Space6))
                                     Text("Log In with QR Code")
                                 }
                             }
 
                             is TdLibAuthState.AwaitingCode -> {
                                 Text(
-                                    text = "Enter the verification code sent to your Telegram apps:",
-                                    style = MaterialTheme.typography.bodySmall
+                                    text = "Verification Code",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
-                                Spacer(modifier = Modifier.height(8.dp))
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = "Enter the code sent to your Telegram apps:",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+
+                                Spacer(modifier = Modifier.height(TeleVaultDimens.Space16))
+
+                                // Centered Large Digit OTP Input
                                 OutlinedTextField(
                                     value = uiState.otpCode,
                                     onValueChange = viewModel::onOtpCodeChanged,
                                     label = { Text("Telegram OTP Code") },
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(14.dp),
+                                    textStyle = MaterialTheme.typography.headlineMedium.copy(
+                                        textAlign = TextAlign.Center,
+                                        fontWeight = FontWeight.Bold,
+                                        letterSpacing = 8.sp,
+                                        fontFamily = FontFamily.Monospace
+                                    ),
+                                    modifier = Modifier.fillMaxWidth(0.8f),
                                     singleLine = true
                                 )
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Button(
+
+                                Spacer(modifier = Modifier.height(TeleVaultDimens.Space16))
+
+                                PrimaryButton(
+                                    text = "Verify Code",
+                                    isLoading = uiState.isTdLibBusy,
                                     onClick = viewModel::submitOtpCode,
-                                    modifier = Modifier.fillMaxWidth(),
-                                    enabled = !uiState.isTdLibBusy && uiState.otpCode.isNotBlank()
-                                ) {
-                                    if (uiState.isTdLibBusy) {
-                                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Text("Verifying...")
-                                    } else {
-                                        Text("Verify Code")
-                                    }
-                                }
+                                    modifier = Modifier.fillMaxWidth()
+                                )
                             }
 
                             is TdLibAuthState.AwaitingPassword -> {
                                 Text(
-                                    text = "Two-Step Verification (2FA) is enabled for this account.",
-                                    style = MaterialTheme.typography.bodySmall
+                                    text = "Two-Step Verification",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = "Enter your Telegram Cloud Password:",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+
                                 if (!state.passwordHint.isNullOrBlank()) {
-                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Spacer(modifier = Modifier.height(TeleVaultDimens.Space4))
                                     Text(
                                         text = "Hint: ${state.passwordHint}",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.tertiary
+                                        color = MaterialTheme.semanticColors.warning
                                     )
                                 }
-                                Spacer(modifier = Modifier.height(8.dp))
+
+                                Spacer(modifier = Modifier.height(TeleVaultDimens.Space16))
+
                                 OutlinedTextField(
                                     value = uiState.twoFactorPassword,
                                     onValueChange = viewModel::onTwoFactorPasswordChanged,
-                                    label = { Text("Cloud Password") },
+                                    label = { Text("2FA Password") },
                                     visualTransformation = PasswordVisualTransformation(),
+                                    shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier.fillMaxWidth(),
                                     singleLine = true
                                 )
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Button(
+
+                                Spacer(modifier = Modifier.height(TeleVaultDimens.Space16))
+
+                                PrimaryButton(
+                                    text = "Unlock Account",
+                                    isLoading = uiState.isTdLibBusy,
                                     onClick = viewModel::submitPassword,
-                                    modifier = Modifier.fillMaxWidth(),
-                                    enabled = !uiState.isTdLibBusy && uiState.twoFactorPassword.isNotBlank()
-                                ) {
-                                    if (uiState.isTdLibBusy) {
-                                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Text("Unlocking...")
-                                    } else {
-                                        Text("Unlock Account")
-                                    }
-                                }
+                                    modifier = Modifier.fillMaxWidth()
+                                )
                             }
 
                             is TdLibAuthState.AwaitingQrScan -> {
                                 Text(
-                                    text = "Scan QR code or open authentication link:",
-                                    style = MaterialTheme.typography.bodySmall
+                                    text = "QR Code Authentication",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
                                 )
-                                Spacer(modifier = Modifier.height(8.dp))
+                                Spacer(modifier = Modifier.height(TeleVaultDimens.Space8))
                                 Text(
                                     text = state.qrLink,
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.primary
+                                    color = VioletPrimary,
+                                    textAlign = TextAlign.Center
                                 )
                             }
 
                             is TdLibAuthState.Authenticated -> {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(10.dp))
-                                        .padding(12.dp)
+                                    modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Icon(Icons.Default.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(32.dp))
-                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.semanticColors.success.copy(alpha = 0.2f),
+                                        modifier = Modifier.size(52.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Default.CheckCircle,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.semanticColors.success,
+                                                modifier = Modifier.size(28.dp)
+                                            )
+                                        }
+                                    }
+
+                                    Spacer(modifier = Modifier.width(TeleVaultDimens.Space12))
+
                                     Column {
                                         Text(
                                             text = "${state.firstName} ${state.lastName}".trim().ifEmpty { "Telegram User" },
                                             style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.Bold
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurface
                                         )
                                         if (!state.username.isNullOrBlank()) {
-                                            Text("@${state.username}", style = MaterialTheme.typography.bodySmall)
+                                            Text("@${state.username}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         }
                                         Row(verticalAlignment = Alignment.CenterVertically) {
                                             if (state.isPremium) {
-                                                Icon(Icons.Default.Star, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary, modifier = Modifier.size(14.dp))
+                                                Icon(Icons.Default.Star, contentDescription = null, tint = MaterialTheme.semanticColors.warning, modifier = Modifier.size(14.dp))
                                                 Spacer(modifier = Modifier.width(4.dp))
-                                                Text("Telegram Premium · 4 GB Limit", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                                                Text("Telegram Premium · 4 GB Limit", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.semanticColors.warning)
                                             } else {
-                                                Text("Standard Account · 2 GB Limit", style = MaterialTheme.typography.labelSmall)
+                                                Text("Standard Account · 2 GB Limit", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                             }
                                         }
                                     }
@@ -632,17 +615,161 @@ fun OnboardingScreen(
                             is TdLibAuthState.Error -> {
                                 Text(
                                     text = "Authentication Error: ${state.message}",
-                                    color = MaterialTheme.colorScheme.error,
-                                    style = MaterialTheme.typography.bodySmall
+                                    color = MaterialTheme.semanticColors.error,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    textAlign = TextAlign.Center
                                 )
                             }
                         }
 
+                        // Inline Error Notice
                         if (uiState.tdLibError != null && uiState.tdLibAuthState !is TdLibAuthState.Error) {
-                            Spacer(modifier = Modifier.height(8.dp))
+                            Spacer(modifier = Modifier.height(TeleVaultDimens.Space8))
                             Text(
                                 text = uiState.tdLibError!!,
-                                color = MaterialTheme.colorScheme.error,
+                                color = MaterialTheme.semanticColors.error,
+                                style = MaterialTheme.typography.bodySmall,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
+                }
+            } else {
+                // BOT POOL SETUP
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(CardShape)
+                        .background(ObsidianSurfaceElevated)
+                        .border(TeleVaultDimens.BorderThin, BorderSubtle, CardShape)
+                        .padding(TeleVaultDimens.Space20)
+                ) {
+                    Column {
+                        Text(
+                            text = "Supergroup & Bot Setup",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "1. Enable 'Topics' in your Supergroup.\n2. Add your Bot as Admin.\n3. Paste Chat ID and Bot Token below:",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
+                        Spacer(modifier = Modifier.height(TeleVaultDimens.Space16))
+
+                        OutlinedTextField(
+                            value = uiState.supergroupId,
+                            onValueChange = viewModel::onSupergroupIdChanged,
+                            label = { Text("Supergroup Chat ID (e.g. -100...)") },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true
+                        )
+
+                        Spacer(modifier = Modifier.height(TeleVaultDimens.Space8))
+
+                        OutlinedTextField(
+                            value = uiState.botToken,
+                            onValueChange = viewModel::onBotTokenChanged,
+                            label = { Text("Bot Token from @BotFather") },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true
+                        )
+
+                        Spacer(modifier = Modifier.height(TeleVaultDimens.Space16))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(TeleVaultDimens.Space8)
+                        ) {
+                            OutlinedButton(
+                                onClick = viewModel::validateAndAddBot,
+                                enabled = !uiState.isValidating && uiState.botToken.isNotBlank(),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                if (uiState.isValidating) {
+                                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                } else {
+                                    Text("Validate Bot")
+                                }
+                            }
+
+                            Button(
+                                onClick = viewModel::testConnection,
+                                enabled = !uiState.isTestingConnection && uiState.botToken.isNotBlank() && uiState.supergroupId.isNotBlank(),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                if (uiState.isTestingConnection) {
+                                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
+                                } else {
+                                    Text("Test Ping 🚀")
+                                }
+                            }
+                        }
+
+                        // Test Success Banner
+                        if (uiState.testResult != null) {
+                            Spacer(modifier = Modifier.height(TeleVaultDimens.Space8))
+                            Text(
+                                text = "✓ " + uiState.testResult!!,
+                                color = MaterialTheme.semanticColors.success,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+
+                        // Test Error Banner
+                        if (uiState.testError != null) {
+                            Spacer(modifier = Modifier.height(TeleVaultDimens.Space8))
+                            Text(
+                                text = uiState.testError!!,
+                                color = MaterialTheme.semanticColors.error,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+
+                        // Validated Bot Chip
+                        if (uiState.validatedBot != null) {
+                            Spacer(modifier = Modifier.height(TeleVaultDimens.Space12))
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.semanticColors.success.copy(alpha = 0.15f),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(TeleVaultDimens.Space12),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(Icons.Default.CheckCircle, contentDescription = null, tint = MaterialTheme.semanticColors.success)
+                                    Spacer(modifier = Modifier.width(TeleVaultDimens.Space8))
+                                    Column {
+                                        Text(
+                                            text = "@${uiState.validatedBot!!.username} Ready",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = "Can Post: ${uiState.validatedBot!!.canPostMessages} · Manage Topics: ${uiState.validatedBot!!.canManageTopics}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        if (uiState.validationError != null) {
+                            Spacer(modifier = Modifier.height(TeleVaultDimens.Space8))
+                            Text(
+                                text = uiState.validationError!!,
+                                color = MaterialTheme.semanticColors.error,
                                 style = MaterialTheme.typography.bodySmall
                             )
                         }
@@ -650,24 +777,25 @@ fun OnboardingScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(32.dp))
+            Spacer(modifier = Modifier.height(TeleVaultDimens.Space32))
 
-            Button(
+            // 4. Complete / Get Started Action Button
+            val canComplete = if (uiState.connectionMode == "USER_ACCOUNT") {
+                uiState.tdLibAuthState is TdLibAuthState.Authenticated || (uiState.apiId.isNotBlank() && uiState.apiHash.isNotBlank())
+            } else {
+                true
+            }
+
+            PrimaryButton(
+                text = "Get Started 🚀",
+                enabled = canComplete,
                 onClick = { viewModel.completeOnboarding(onFinished) },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(52.dp),
-                shape = RoundedCornerShape(14.dp),
-                enabled = if (uiState.connectionMode == "USER_ACCOUNT") {
-                    uiState.tdLibAuthState is TdLibAuthState.Authenticated || (uiState.apiId.isNotBlank() && uiState.apiHash.isNotBlank())
-                } else {
-                    true
-                }
-            ) {
-                Text("Get Started 🚀", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            }
+                    .height(52.dp)
+            )
 
-            Spacer(modifier = Modifier.height(32.dp))
+            Spacer(modifier = Modifier.height(TeleVaultDimens.Space32))
         }
     }
 }
