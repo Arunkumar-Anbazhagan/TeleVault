@@ -18,6 +18,7 @@ val VioletPrimaryContainer = Color(0xFF281454)
 val VioletOnPrimaryContainer = Color(0xFFEADBFF)
 
 val CyanSecondary = Color(0xFF00E5FF)
+val CyanAccent = CyanSecondary
 val CyanSecondaryContainer = Color(0xFF004D56)
 val CyanOnSecondaryContainer = Color(0xFF80F4FF)
 
@@ -32,6 +33,9 @@ val ObsidianSurface = Color(0xFF12121D)
 val ObsidianSurfaceElevated = Color(0xFF181826)
 val ObsidianSurfaceHigh = Color(0xFF222234)
 val ObsidianSurfaceHighest = Color(0xFF2D2D44)
+
+val SurfaceCard = ObsidianSurface
+val SurfaceElevated = ObsidianSurfaceElevated
 
 // Text & Content on Dark
 val OnDarkPure = Color(0xFFFFFFFF)

@@ -16,5 +16,6 @@ val TeleVaultShapes = Shapes(
 val PillShape = CircleShape
 val PosterShape = RoundedCornerShape(18.dp)
 val CardShape = RoundedCornerShape(20.dp)
+val ButtonShape = RoundedCornerShape(16.dp)
 val ChipShape = RoundedCornerShape(12.dp)
 val DialogShape = RoundedCornerShape(24.dp)

@@ -10,6 +10,7 @@ object TeleVaultDimens {
     val Space6: Dp = 6.dp
     val Space8: Dp = 8.dp
     val Space12: Dp = 12.dp
+    val Space14: Dp = 14.dp
     val Space16: Dp = 16.dp
     val Space20: Dp = 20.dp
     val Space24: Dp = 24.dp

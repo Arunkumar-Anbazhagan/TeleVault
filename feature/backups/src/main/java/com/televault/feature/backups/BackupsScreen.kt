@@ -1,7 +1,13 @@
 package com.televault.feature.backups
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -12,22 +18,34 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Backup
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDone
-import androidx.compose.material.icons.filled.FileDownload
+import androidx.compose.material.icons.filled.CloudSync
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FileUpload
+import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material.icons.filled.SettingsBackupRestore
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ElevatedCard
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SuggestionChip
+import androidx.compose.material3.SuggestionChipDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -37,24 +55,33 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.material.icons.filled.CloudSync
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Key
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.televault.core.common.util.CaptionBuilder
+import com.televault.core.data.database.entity.BackupRecordEntity
+import com.televault.core.ui.component.EmptyState
+import com.televault.core.ui.component.PrimaryButton
+import com.televault.core.ui.component.TeleVaultTopBar
+import com.televault.core.ui.theme.ButtonShape
+import com.televault.core.ui.theme.CardShape
+import com.televault.core.ui.theme.CyanAccent
+import com.televault.core.ui.theme.DialogShape
+import com.televault.core.ui.theme.SurfaceCard
+import com.televault.core.ui.theme.SurfaceElevated
+import com.televault.core.ui.theme.TeleVaultDimens
+import com.televault.core.ui.theme.VioletPrimary
+import com.televault.core.ui.theme.semanticColors
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BackupsScreen(
     onNavigateToImportWizard: () -> Unit = {},
@@ -73,8 +100,8 @@ fun BackupsScreen(
     var gistPassphrase by remember { mutableStateOf("") }
     var showDeleteGistConfirmDialog by remember { mutableStateOf(false) }
 
-    val exportLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
-        contract = androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/octet-stream")
+    val exportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/octet-stream")
     ) { uri ->
         if (uri != null && vaultPassword.isNotBlank()) {
             viewModel.exportVaultToUri(uri, vaultPassword)
@@ -84,252 +111,136 @@ fun BackupsScreen(
 
     val dateFormat = remember { SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US) }
 
-    Surface(
-        modifier = Modifier.fillMaxSize(),
-        color = MaterialTheme.colorScheme.background
-    ) {
-        Column(
+    Scaffold(
+        topBar = {
+            TeleVaultTopBar(
+                title = "Disaster Recovery",
+                subtitle = "Encrypted Vaults & Cloud Sync",
+                actions = {
+                    FilledTonalButton(
+                        onClick = onNavigateToImportWizard,
+                        shape = ButtonShape,
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = VioletPrimary.copy(alpha = 0.15f),
+                            contentColor = VioletPrimary
+                        )
+                    ) {
+                        Icon(Icons.Default.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(TeleVaultDimens.Space6))
+                        Text("Wizard", style = MaterialTheme.typography.labelMedium)
+                    }
+
+                    Spacer(modifier = Modifier.width(TeleVaultDimens.Space8))
+
+                    IconButton(onClick = viewModel::triggerInstantBackup) {
+                        Icon(
+                            Icons.Default.Backup,
+                            contentDescription = "Backup Now",
+                            tint = CyanAccent
+                        )
+                    }
+                }
+            )
+        },
+        containerColor = MaterialTheme.colorScheme.background
+    ) { innerPadding ->
+        LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(20.dp)
+                .padding(innerPadding),
+            contentPadding = PaddingValues(TeleVaultDimens.Space16),
+            verticalArrangement = Arrangement.spacedBy(TeleVaultDimens.Space16)
         ) {
-            // Header
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column {
-                    Text("Backups & Disaster Recovery", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
-                    Text("SQLite VACUUM & Telegram Cloud Sync", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    androidx.compose.material3.FilledTonalButton(onClick = onNavigateToImportWizard) {
-                        Icon(Icons.Default.Restore, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Import Wizard")
-                    }
-
-                    Button(onClick = viewModel::triggerInstantBackup) {
-                        Icon(Icons.Default.Backup, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Backup Now")
-                    }
-                }
+            // Cloud Pinned Backup Card
+            item(key = "cloud_pinned_card") {
+                CloudPinnedBackupCard(
+                    pinnedBackup = uiState.latestPinnedBackup,
+                    dateFormat = dateFormat,
+                    onExportVault = { showPasswordDialog = true },
+                    onExportSettings = { exportedJson = viewModel.exportSettings(true) }
+                )
             }
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            // Latest Pinned Backup Card
-            ElevatedCard(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.PushPin, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Cloud Pinned Backup", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    }
-
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    if (uiState.latestPinnedBackup != null) {
-                        val pinned = uiState.latestPinnedBackup!!
-                        Text(
-                            text = "Last Pinned in 'Backups' topic: ${dateFormat.format(Date(pinned.timestampEpochMs))}\n" +
-                                    "Size: ${CaptionBuilder.formatFileSize(pinned.fileSizeBytes)} (Msg ID: ${pinned.telegramMessageId ?: "N/A"})",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
-                        )
-                    } else {
-                        Text(
-                            text = "No pinned backup found in Telegram yet. Tap 'Backup Now' to generate and pin the latest database snapshot.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = { showPasswordDialog = true }) {
-                            Icon(Icons.Default.FileUpload, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Export Encrypted Vault")
-                        }
-
-                        OutlinedButton(onClick = { exportedJson = viewModel.exportSettings(true) }) {
-                            Text("Export Settings (JSON)")
-                        }
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(16.dp))
 
             // GitHub Gist Encrypted Backup Card
-            ElevatedCard(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+            item(key = "gist_backup_card") {
+                GitHubGistCard(
+                    uiState = uiState,
+                    onLoginClick = { showPatDialog = true },
+                    onUpdateBackup = {
+                        pendingGistAction = "BACKUP"
+                        showGistWarningDialog = true
+                    },
+                    onRestore = {
+                        pendingGistAction = "RESTORE"
+                        showGistWarningDialog = true
+                    },
+                    onDeleteGist = { showDeleteGistConfirmDialog = true },
+                    onLogout = viewModel::logoutGitHub
+                )
+            }
+
+            // General Status Banner
+            if (uiState.statusMessage != null) {
+                item(key = "status_banner") {
+                    Surface(
+                        shape = CardShape,
+                        color = VioletPrimary.copy(alpha = 0.12f),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, VioletPrimary.copy(alpha = 0.3f)),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.CloudSync, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("GitHub Gist Encrypted Backup", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        }
-                        if (uiState.isGistBusy) {
-                            androidx.compose.material3.CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    if (!uiState.isGitHubLoggedIn) {
-                        Text(
-                            text = "Sync Telegram API credentials, bot tokens, and active destinations across devices using an AES-256-GCM encrypted Secret Gist. Decryption key is never stored on GitHub.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Button(onClick = { showPatDialog = true }) {
-                            Icon(Icons.Default.Key, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Login with GitHub PAT")
-                        }
-                    } else {
-                        Text(
-                            text = "Connected as: @${uiState.gitHubUsername ?: "GitHub User"}\n" +
-                                    "Backup Gist: ${uiState.gistId ?: "No backup uploaded yet"}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-
-                        Spacer(modifier = Modifier.height(12.dp))
-
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            modifier = Modifier.padding(TeleVaultDimens.Space12),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Button(
-                                onClick = {
-                                    pendingGistAction = "BACKUP"
-                                    showGistWarningDialog = true
-                                },
-                                enabled = !uiState.isGistBusy
-                            ) {
-                                Text("Update Backup")
-                            }
-
-                            OutlinedButton(
-                                onClick = {
-                                    pendingGistAction = "RESTORE"
-                                    showGistWarningDialog = true
-                                },
-                                enabled = !uiState.isGistBusy
-                            ) {
-                                Text("Restore")
-                            }
-
-                            if (uiState.gistId != null) {
-                                OutlinedButton(
-                                    onClick = { showDeleteGistConfirmDialog = true },
-                                    enabled = !uiState.isGistBusy,
-                                    colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(
-                                        contentColor = MaterialTheme.colorScheme.error
-                                    )
-                                ) {
-                                    Text("Delete Gist")
-                                }
-                            }
-
-                            TextButton(onClick = viewModel::logoutGitHub) {
-                                Text("Logout")
-                            }
+                            Icon(
+                                Icons.Default.CheckCircle,
+                                contentDescription = null,
+                                tint = CyanAccent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(TeleVaultDimens.Space8))
+                            Text(
+                                text = uiState.statusMessage!!,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
                         }
-                    }
-
-                    if (uiState.gistStatusMessage != null) {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(
-                            text = uiState.gistStatusMessage!!,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
                     }
                 }
             }
 
-            if (uiState.statusMessage != null) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(uiState.statusMessage!!, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+            // Local Snapshots Header
+            item(key = "snapshots_header") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Local Snapshots (${uiState.backups.size})",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "VACUUM every 6h",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
-
-            Spacer(modifier = Modifier.height(20.dp))
-
-            Text("Local Snapshots (${uiState.backups.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-
-            Spacer(modifier = Modifier.height(8.dp))
 
             if (uiState.backups.isEmpty()) {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Text("No Local Backups", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                        Text("Backups are automatically taken every 6 hours with SQLite VACUUM INTO.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
+                item(key = "empty_snapshots") {
+                    EmptyState(
+                        icon = Icons.Default.SettingsBackupRestore,
+                        title = "No Local Snapshots Yet",
+                        description = "TeleVault automatically performs atomic SQLite VACUUM INTO snapshots every 6 hours and on media scans."
+                    )
                 }
             } else {
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(uiState.backups, key = { it.id }) { backup ->
-                        Card(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(12.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(14.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(
-                                        imageVector = if (backup.isPinned) Icons.Default.CloudDone else Icons.Default.Backup,
-                                        contentDescription = null,
-                                        tint = if (backup.isPinned) Color(0xFF2E7D32) else MaterialTheme.colorScheme.primary
-                                    )
-                                    Spacer(modifier = Modifier.width(12.dp))
-                                    Column {
-                                        Text(dateFormat.format(Date(backup.timestampEpochMs)), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                                        Text(
-                                            "${CaptionBuilder.formatFileSize(backup.fileSizeBytes)} · Status: ${backup.status}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-
-                                if (backup.isPinned) {
-                                    Icon(Icons.Default.PushPin, contentDescription = "Pinned", tint = Color(0xFF2E7D32), modifier = Modifier.size(18.dp))
-                                }
-                            }
-                        }
-                    }
+                items(uiState.backups, key = { it.id }) { backup ->
+                    BackupItemCard(backup = backup, dateFormat = dateFormat)
                 }
             }
         }
@@ -339,25 +250,38 @@ fun BackupsScreen(
     if (showPasswordDialog) {
         AlertDialog(
             onDismissRequest = { showPasswordDialog = false },
-            title = { Text("Set Backup Vault Password", fontWeight = FontWeight.Bold) },
+            shape = DialogShape,
+            containerColor = SurfaceElevated,
+            title = {
+                Text(
+                    "Set Backup Vault Password",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold
+                )
+            },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(TeleVaultDimens.Space8)) {
                     Text(
-                        "Enter a password to encrypt this backup. You will need this password to restore your files, database, and settings on another device.",
-                        style = MaterialTheme.typography.bodySmall
+                        "Enter a password to encrypt this backup with AES-256-GCM. You will need this password to restore your vault and database on another device.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    androidx.compose.material3.OutlinedTextField(
+                    Spacer(modifier = Modifier.height(TeleVaultDimens.Space4))
+                    OutlinedTextField(
                         value = vaultPassword,
                         onValueChange = { vaultPassword = it },
-                        label = { Text("Encryption Password") },
+                        label = { Text("Vault Password") },
                         singleLine = true,
-                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
-                        modifier = Modifier.fillMaxWidth()
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = CardShape
                     )
                 }
             },
             confirmButton = {
-                Button(
+                PrimaryButton(
+                    text = "Select Save Location",
+                    icon = Icons.AutoMirrored.Filled.ArrowForward,
                     onClick = {
                         if (vaultPassword.isNotBlank()) {
                             showPasswordDialog = false
@@ -365,9 +289,7 @@ fun BackupsScreen(
                         }
                     },
                     enabled = vaultPassword.isNotBlank()
-                ) {
-                    Text("Select Save Location")
-                }
+                )
             },
             dismissButton = {
                 TextButton(onClick = { showPasswordDialog = false }) {
@@ -381,18 +303,29 @@ fun BackupsScreen(
     if (uiState.showCloudUploadPrompt) {
         AlertDialog(
             onDismissRequest = viewModel::dismissCloudUploadPrompt,
-            icon = { Icon(Icons.Default.CloudDone, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
-            title = { Text("Upload Backup to Cloud?", fontWeight = FontWeight.Bold) },
+            shape = DialogShape,
+            containerColor = SurfaceElevated,
+            icon = { Icon(Icons.Default.CloudDone, contentDescription = null, tint = CyanAccent) },
+            title = {
+                Text(
+                    "Upload Backup to Cloud?",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold
+                )
+            },
             text = {
                 Text(
                     "Your backup vault was saved locally. Would you like to upload it to Telegram Cloud and pin it in your backup section so you can easily restore it from any device?",
-                    style = MaterialTheme.typography.bodyMedium
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             },
             confirmButton = {
-                Button(onClick = viewModel::uploadExportedVaultToCloud) {
-                    Text("Upload & Pin in Cloud")
-                }
+                PrimaryButton(
+                    text = "Upload & Pin in Cloud",
+                    icon = Icons.Default.FileUpload,
+                    onClick = viewModel::uploadExportedVaultToCloud
+                )
             },
             dismissButton = {
                 TextButton(onClick = viewModel::dismissCloudUploadPrompt) {
@@ -402,30 +335,49 @@ fun BackupsScreen(
         )
     }
 
+    // JSON Settings Dialog
     if (exportedJson != null) {
         AlertDialog(
             onDismissRequest = { exportedJson = null },
+            shape = DialogShape,
+            containerColor = SurfaceElevated,
             title = { Text("Exported Settings", fontWeight = FontWeight.Bold) },
             text = {
-                Text(exportedJson!!, style = MaterialTheme.typography.bodySmall)
+                Surface(
+                    shape = CardShape,
+                    color = MaterialTheme.colorScheme.background,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = exportedJson!!,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(TeleVaultDimens.Space12)
+                    )
+                }
             },
             confirmButton = {
-                Button(onClick = { exportedJson = null }) { Text("Done") }
+                PrimaryButton(
+                    text = "Done",
+                    onClick = { exportedJson = null }
+                )
             }
         )
     }
 
-    // 1. GitHub PAT Entry Dialog
+    // GitHub PAT Entry Dialog
     if (showPatDialog) {
         AlertDialog(
             onDismissRequest = { showPatDialog = false },
-            icon = { Icon(Icons.Default.Key, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+            shape = DialogShape,
+            containerColor = SurfaceElevated,
+            icon = { Icon(Icons.Default.Key, contentDescription = null, tint = VioletPrimary) },
             title = { Text("GitHub Authentication", fontWeight = FontWeight.Bold) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(TeleVaultDimens.Space8)) {
                     Text(
                         "Enter a GitHub Personal Access Token (PAT). For maximum security, use a fine-grained token with ONLY the 'gist' permission.",
-                        style = MaterialTheme.typography.bodySmall
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     OutlinedTextField(
                         value = enteredPat,
@@ -433,12 +385,14 @@ fun BackupsScreen(
                         label = { Text("Personal Access Token (ghp_...)") },
                         singleLine = true,
                         visualTransformation = PasswordVisualTransformation(),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = CardShape
                     )
                 }
             },
             confirmButton = {
-                Button(
+                PrimaryButton(
+                    text = "Validate & Connect",
                     onClick = {
                         if (enteredPat.isNotBlank()) {
                             viewModel.loginWithGitHubPat(enteredPat.trim())
@@ -447,9 +401,7 @@ fun BackupsScreen(
                         }
                     },
                     enabled = enteredPat.isNotBlank()
-                ) {
-                    Text("Validate & Connect")
-                }
+                )
             },
             dismissButton = {
                 TextButton(onClick = { showPatDialog = false }) {
@@ -459,35 +411,37 @@ fun BackupsScreen(
         )
     }
 
-    // 2. Risk Warning Dialog before Backup or Restore
+    // Risk Warning Dialog before Backup or Restore
     if (showGistWarningDialog) {
         AlertDialog(
             onDismissRequest = {
                 showGistWarningDialog = false
                 pendingGistAction = null
             },
-            icon = { Icon(Icons.Default.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+            shape = DialogShape,
+            containerColor = SurfaceElevated,
+            icon = { Icon(Icons.Default.Warning, contentDescription = null, tint = MaterialTheme.semanticColors.warning) },
             title = { Text("Security Notice & Risk Warning", fontWeight = FontWeight.Bold) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(TeleVaultDimens.Space8)) {
                     Text(
                         "• Secret Gists are UNLISTED, not private. Anyone with the gist link could view the raw file.\n" +
                         "• TeleVault uses client-side AES-256-GCM encryption with 600,000 PBKDF2 iterations so the data on GitHub is completely unreadable without your passphrase.\n" +
                         "• An MTProto session grants FULL account access. NEVER share your backup passphrase or token with anyone.\n" +
                         "• If you lose your passphrase, this backup CANNOT be decrypted or recovered.",
-                        style = MaterialTheme.typography.bodySmall
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             },
             confirmButton = {
-                Button(
+                PrimaryButton(
+                    text = "I Understand, Continue",
                     onClick = {
                         showGistWarningDialog = false
                         showGistPassphraseDialog = true
                     }
-                ) {
-                    Text("I Understand, Continue")
-                }
+                )
             },
             dismissButton = {
                 TextButton(
@@ -502,7 +456,7 @@ fun BackupsScreen(
         )
     }
 
-    // 3. Backup Passphrase Entry Dialog
+    // Backup Passphrase Entry Dialog
     if (showGistPassphraseDialog) {
         AlertDialog(
             onDismissRequest = {
@@ -510,7 +464,9 @@ fun BackupsScreen(
                 pendingGistAction = null
                 gistPassphrase = ""
             },
-            icon = { Icon(Icons.Default.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+            shape = DialogShape,
+            containerColor = SurfaceElevated,
+            icon = { Icon(Icons.Default.Lock, contentDescription = null, tint = CyanAccent) },
             title = {
                 Text(
                     if (pendingGistAction == "BACKUP") "Enter Backup Passphrase" else "Enter Decryption Passphrase",
@@ -518,13 +474,14 @@ fun BackupsScreen(
                 )
             },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(TeleVaultDimens.Space8)) {
                     Text(
                         if (pendingGistAction == "BACKUP")
                             "Choose a strong passphrase to encrypt your credentials with AES-256-GCM (PBKDF2 600k iterations)."
                         else
                             "Enter the passphrase used when creating this backup to verify integrity and decrypt your credentials.",
-                        style = MaterialTheme.typography.bodySmall
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     OutlinedTextField(
                         value = gistPassphrase,
@@ -532,12 +489,14 @@ fun BackupsScreen(
                         label = { Text("Passphrase") },
                         singleLine = true,
                         visualTransformation = PasswordVisualTransformation(),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = CardShape
                     )
                 }
             },
             confirmButton = {
-                Button(
+                PrimaryButton(
+                    text = if (pendingGistAction == "BACKUP") "Encrypt & Backup" else "Decrypt & Restore",
                     onClick = {
                         if (gistPassphrase.isNotBlank()) {
                             val pass = gistPassphrase
@@ -554,9 +513,7 @@ fun BackupsScreen(
                         }
                     },
                     enabled = gistPassphrase.isNotBlank()
-                ) {
-                    Text(if (pendingGistAction == "BACKUP") "Encrypt & Backup" else "Decrypt & Restore")
-                }
+                )
             },
             dismissButton = {
                 TextButton(
@@ -572,16 +529,19 @@ fun BackupsScreen(
         )
     }
 
-    // 4. Delete Gist Confirmation Dialog
+    // Delete Gist Confirmation Dialog
     if (showDeleteGistConfirmDialog) {
         AlertDialog(
             onDismissRequest = { showDeleteGistConfirmDialog = false },
-            icon = { Icon(Icons.Default.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+            shape = DialogShape,
+            containerColor = SurfaceElevated,
+            icon = { Icon(Icons.Default.Delete, contentDescription = null, tint = MaterialTheme.semanticColors.error) },
             title = { Text("Delete Backup Gist?", fontWeight = FontWeight.Bold) },
             text = {
                 Text(
                     "Are you sure you want to permanently delete your encrypted credentials gist from GitHub? This action cannot be undone.",
-                    style = MaterialTheme.typography.bodyMedium
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             },
             confirmButton = {
@@ -590,7 +550,8 @@ fun BackupsScreen(
                         showDeleteGistConfirmDialog = false
                         viewModel.deleteGistBackup()
                     },
-                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                    shape = ButtonShape,
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.semanticColors.error)
                 ) {
                     Text("Delete Permanently")
                 }
@@ -601,5 +562,304 @@ fun BackupsScreen(
                 }
             }
         )
+    }
+}
+
+@Composable
+private fun CloudPinnedBackupCard(
+    pinnedBackup: BackupRecordEntity?,
+    dateFormat: SimpleDateFormat,
+    onExportVault: () -> Unit,
+    onExportSettings: () -> Unit
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = CardShape,
+        color = SurfaceCard,
+        border = androidx.compose.foundation.BorderStroke(
+            1.dp,
+            Brush.linearGradient(listOf(VioletPrimary.copy(alpha = 0.5f), CyanAccent.copy(alpha = 0.3f)))
+        )
+    ) {
+        Column(modifier = Modifier.padding(TeleVaultDimens.Space16)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        Icons.Default.PushPin,
+                        contentDescription = null,
+                        tint = CyanAccent,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(TeleVaultDimens.Space8))
+                    Text(
+                        "Cloud Pinned Snapshot",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+
+                if (pinnedBackup != null) {
+                    SuggestionChip(
+                        onClick = {},
+                        label = { Text("Active", style = MaterialTheme.typography.labelSmall) },
+                        colors = SuggestionChipDefaults.suggestionChipColors(
+                            containerColor = MaterialTheme.semanticColors.success.copy(alpha = 0.15f),
+                            labelColor = MaterialTheme.semanticColors.success
+                        ),
+                        border = null
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(TeleVaultDimens.Space8))
+
+            if (pinnedBackup != null) {
+                Text(
+                    text = "Topic: #Backups · ${dateFormat.format(Date(pinnedBackup.timestampEpochMs))}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Spacer(modifier = Modifier.height(TeleVaultDimens.Space4))
+                Text(
+                    text = "Size: ${CaptionBuilder.formatFileSize(pinnedBackup.fileSizeBytes)} · Telegram Msg ID: ${pinnedBackup.telegramMessageId ?: "N/A"}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                Text(
+                    text = "No pinned backup found in Telegram yet. Trigger an instant backup to create and pin an AES-256 cloud snapshot.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            Spacer(modifier = Modifier.height(TeleVaultDimens.Space16))
+
+            Row(horizontalArrangement = Arrangement.spacedBy(TeleVaultDimens.Space8)) {
+                PrimaryButton(
+                    text = "Export Vault",
+                    icon = Icons.Default.FileUpload,
+                    onClick = onExportVault,
+                    modifier = Modifier.weight(1f)
+                )
+
+                OutlinedButton(
+                    onClick = onExportSettings,
+                    shape = ButtonShape,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Export JSON")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GitHubGistCard(
+    uiState: BackupsUiState,
+    onLoginClick: () -> Unit,
+    onUpdateBackup: () -> Unit,
+    onRestore: () -> Unit,
+    onDeleteGist: () -> Unit,
+    onLogout: () -> Unit
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = CardShape,
+        color = SurfaceCard,
+        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
+    ) {
+        Column(modifier = Modifier.padding(TeleVaultDimens.Space16)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        Icons.Default.CloudSync,
+                        contentDescription = null,
+                        tint = VioletPrimary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(TeleVaultDimens.Space8))
+                    Text(
+                        "GitHub Gist Vault Sync",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                if (uiState.isGistBusy) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = CyanAccent
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(TeleVaultDimens.Space8))
+
+            if (!uiState.isGitHubLoggedIn) {
+                Text(
+                    text = "Sync Telegram API credentials, bot tokens, and active destinations across devices using an AES-256-GCM encrypted Secret Gist. Decryption key is never stored on GitHub.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(TeleVaultDimens.Space12))
+                FilledTonalButton(
+                    onClick = onLoginClick,
+                    shape = ButtonShape,
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = VioletPrimary.copy(alpha = 0.15f),
+                        contentColor = VioletPrimary
+                    )
+                ) {
+                    Icon(Icons.Default.Key, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(TeleVaultDimens.Space6))
+                    Text("Connect GitHub PAT")
+                }
+            } else {
+                Text(
+                    text = "Connected as: @${uiState.gitHubUsername ?: "GitHub User"}\n" +
+                            "Gist ID: ${uiState.gistId ?: "No backup uploaded yet"}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                Spacer(modifier = Modifier.height(TeleVaultDimens.Space12))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(TeleVaultDimens.Space8)
+                ) {
+                    PrimaryButton(
+                        text = "Backup",
+                        onClick = onUpdateBackup,
+                        enabled = !uiState.isGistBusy,
+                        modifier = Modifier.weight(1f)
+                    )
+
+                    OutlinedButton(
+                        onClick = onRestore,
+                        enabled = !uiState.isGistBusy,
+                        shape = ButtonShape,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Restore")
+                    }
+
+                    if (uiState.gistId != null) {
+                        IconButton(
+                            onClick = onDeleteGist,
+                            enabled = !uiState.isGistBusy
+                        ) {
+                            Icon(
+                                Icons.Default.Delete,
+                                contentDescription = "Delete Gist",
+                                tint = MaterialTheme.semanticColors.error
+                            )
+                        }
+                    }
+
+                    TextButton(onClick = onLogout) {
+                        Text("Logout", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+
+            if (uiState.gistStatusMessage != null) {
+                Spacer(modifier = Modifier.height(TeleVaultDimens.Space8))
+                Text(
+                    text = uiState.gistStatusMessage!!,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = CyanAccent
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BackupItemCard(
+    backup: BackupRecordEntity,
+    dateFormat: SimpleDateFormat
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = CardShape,
+        color = SurfaceCard,
+        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f))
+    ) {
+        Row(
+            modifier = Modifier.padding(TeleVaultDimens.Space14),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f)
+            ) {
+                Surface(
+                    shape = CardShape,
+                    color = if (backup.isPinned) MaterialTheme.semanticColors.success.copy(alpha = 0.15f) else VioletPrimary.copy(alpha = 0.15f),
+                    modifier = Modifier.size(40.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = if (backup.isPinned) Icons.Default.CloudDone else Icons.Default.Backup,
+                            contentDescription = null,
+                            tint = if (backup.isPinned) MaterialTheme.semanticColors.success else VioletPrimary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.width(TeleVaultDimens.Space12))
+
+                Column {
+                    Text(
+                        text = dateFormat.format(Date(backup.timestampEpochMs)),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Spacer(modifier = Modifier.height(TeleVaultDimens.Space2))
+                    Text(
+                        text = "${CaptionBuilder.formatFileSize(backup.fileSizeBytes)} · Status: ${backup.status}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            if (backup.isPinned) {
+                SuggestionChip(
+                    onClick = {},
+                    label = { Text("Pinned", style = MaterialTheme.typography.labelSmall) },
+                    icon = {
+                        Icon(
+                            Icons.Default.PushPin,
+                            contentDescription = null,
+                            modifier = Modifier.size(12.dp)
+                        )
+                    },
+                    colors = SuggestionChipDefaults.suggestionChipColors(
+                        containerColor = MaterialTheme.semanticColors.success.copy(alpha = 0.15f),
+                        labelColor = MaterialTheme.semanticColors.success,
+                        iconContentColor = MaterialTheme.semanticColors.success
+                    ),
+                    border = null
+                )
+            }
+        }
     }
 }
