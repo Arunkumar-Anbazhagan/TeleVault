@@ -15,9 +15,23 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Scaffold
+import com.televault.core.ui.component.TeleVaultTopBar
+import com.televault.core.ui.theme.ButtonShape
+import com.televault.core.ui.theme.CardShape
+import com.televault.core.ui.theme.ChipShape
+import com.televault.core.ui.theme.CyanAccent
+import com.televault.core.ui.theme.DialogShape
+import com.televault.core.ui.theme.ObsidianSurfaceElevated
+import com.televault.core.ui.theme.SurfaceCard
+import com.televault.core.ui.theme.SurfaceElevated
+import com.televault.core.ui.theme.TeleVaultDimens
+import com.televault.core.ui.theme.VioletPrimary
+import com.televault.core.ui.theme.semanticColors
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.CheckCircle
@@ -108,21 +122,23 @@ fun SettingsScreen(
     var linkTargetInput by remember { mutableStateOf("") }
     var channelSearchFilter by remember { mutableStateOf("") }
 
-    Surface(
-
-        modifier = Modifier.fillMaxSize(),
-        color = MaterialTheme.colorScheme.background
-    ) {
+    Scaffold(
+        topBar = {
+            TeleVaultTopBar(
+                title = "Settings",
+                subtitle = "Engines, Sync & Resilience"
+            )
+        },
+        containerColor = MaterialTheme.colorScheme.background
+    ) { innerPadding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(20.dp)
+                .padding(innerPadding)
+                .padding(horizontal = TeleVaultDimens.Space16)
                 .verticalScroll(scrollState)
         ) {
-            Text("Settings", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
-            Text("Dual upload engines, network resilience, encryption & rules", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-
-            Spacer(modifier = Modifier.height(20.dp))
+            Spacer(modifier = Modifier.height(TeleVaultDimens.Space8))
 
             // 0. Telegram Connection Engine Selector
             SectionHeader("Telegram Connection Engine", Icons.Default.Sync)
@@ -1698,9 +1714,9 @@ fun SettingsScreen(
                                         Icons.Default.BatteryChargingFull,
                                     contentDescription = null,
                                     tint = if (uiState.isBatteryOptimizationIgnored)
-                                        Color(0xFF4CAF50)
+                                        MaterialTheme.semanticColors.success
                                     else
-                                        Color(0xFFFFA000),
+                                        MaterialTheme.semanticColors.warning,
                                     modifier = Modifier.size(28.dp)
                                 )
                                 Spacer(modifier = Modifier.width(12.dp))
@@ -1716,9 +1732,9 @@ fun SettingsScreen(
                                             style = MaterialTheme.typography.titleSmall,
                                             fontWeight = FontWeight.Bold,
                                             color = if (uiState.isBatteryOptimizationIgnored)
-                                                Color(0xFF4CAF50)
+                                                MaterialTheme.semanticColors.success
                                             else
-                                                Color(0xFFFFA000)
+                                                MaterialTheme.semanticColors.warning
                                         )
                                     }
                                     Spacer(modifier = Modifier.height(2.dp))
@@ -2043,10 +2059,28 @@ fun SettingsScreen(
 
 @Composable
 private fun SectionHeader(title: String, icon: ImageVector) {
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 8.dp)) {
-        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
-        Spacer(modifier = Modifier.width(8.dp))
-        Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = TeleVaultDimens.Space12, bottom = TeleVaultDimens.Space8)
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = VioletPrimary.copy(alpha = 0.15f),
+            modifier = Modifier.size(32.dp)
+        ) {
+            androidx.compose.foundation.layout.Box(contentAlignment = Alignment.Center) {
+                Icon(icon, contentDescription = null, tint = CyanAccent, modifier = Modifier.size(18.dp))
+            }
+        }
+        Spacer(modifier = Modifier.width(TeleVaultDimens.Space12))
+        Text(
+            title,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface
+        )
     }
 }
 
@@ -2058,14 +2092,35 @@ private fun SettingToggle(
     onCheckedChange: (Boolean) -> Unit
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = TeleVaultDimens.Space6),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-            Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Column(modifier = Modifier.weight(1f).padding(end = TeleVaultDimens.Space12)) {
+            Text(
+                title,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Spacer(modifier = Modifier.height(TeleVaultDimens.Space2))
+            Text(
+                subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = androidx.compose.material3.SwitchDefaults.colors(
+                checkedThumbColor = androidx.compose.ui.graphics.Color.White,
+                checkedTrackColor = VioletPrimary,
+                uncheckedThumbColor = MaterialTheme.colorScheme.outline,
+                uncheckedTrackColor = ObsidianSurfaceElevated
+            )
+        )
     }
 }
