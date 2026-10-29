@@ -43,11 +43,8 @@ enum class TopLevelDestination(
     val icon: ImageVector,
     val destination: Any
 ) {
-    DASHBOARD("Dashboard", Icons.Default.Dashboard, DashboardDestination),
-    FOLDERS("Folders", Icons.Default.Folder, FoldersDestination),
-    BOTS("Bots", Icons.Default.SmartToy, BotsDestination),
-    QUEUE("Queue", Icons.Default.Queue, QueueDestination),
+    DASHBOARD("Vault", Icons.Default.Dashboard, DashboardDestination),
     LIBRARY("Library", Icons.Default.PhotoLibrary, LibraryDestination),
-    BACKUPS("Backups", Icons.Default.Backup, BackupsDestination),
+    QUEUE("Transfers", Icons.Default.Queue, QueueDestination),
     SETTINGS("Settings", Icons.Default.Settings, SettingsDestination)
 }

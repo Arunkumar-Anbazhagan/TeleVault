@@ -1,6 +1,12 @@
 package com.televault.feature.dashboard
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,40 +25,60 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Error
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.HourglassEmpty
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.SmartToy
+import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.televault.core.common.model.BotStatus
 import com.televault.core.common.util.CaptionBuilder
+import com.televault.core.ui.component.TeleVaultTopBar
+import com.televault.core.ui.theme.BorderHighlight
+import com.televault.core.ui.theme.BorderSubtle
+import com.televault.core.ui.theme.CardShape
+import com.televault.core.ui.theme.CyanSecondary
+import com.televault.core.ui.theme.ObsidianBlack
+import com.televault.core.ui.theme.ObsidianSurface
+import com.televault.core.ui.theme.ObsidianSurfaceElevated
+import com.televault.core.ui.theme.ObsidianSurfaceHigh
+import com.televault.core.ui.theme.TeleVaultDimens
+import com.televault.core.ui.theme.TeleVaultGradients
+import com.televault.core.ui.theme.VioletPrimary
+import com.televault.core.ui.theme.semanticColors
+import com.televault.core.ui.util.springPressFeedback
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -60,6 +86,7 @@ fun DashboardScreen(
     onNavigateToQueue: () -> Unit,
     onNavigateToBots: () -> Unit,
     onNavigateToFolders: () -> Unit,
+    onNavigateToBackups: () -> Unit = {},
     viewModel: DashboardViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsState()
@@ -69,340 +96,595 @@ fun DashboardScreen(
         modifier = Modifier.fillMaxSize(),
         color = MaterialTheme.colorScheme.background
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(20.dp)
-                .verticalScroll(scrollState)
-        ) {
-            // Header
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column {
-                    Text(
-                        text = "Dashboard",
-                        style = MaterialTheme.typography.headlineLarge,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = when {
-                            uiState.isDryRunMode -> "Dry-Run Simulation Active"
-                            uiState.activeConnectionMode == "USER_ACCOUNT" -> "MTProto Mode Active (${uiState.mtprotoTargetTitle})"
-                            else -> "Live Multi-Bot Sync Active (${uiState.activeBots.count { it.status == BotStatus.ACTIVE }} bots)"
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = if (uiState.isDryRunMode) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary
-                    )
-                }
-
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Dry-Run", style = MaterialTheme.typography.labelMedium)
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Switch(
-                        checked = uiState.isDryRunMode,
-                        onCheckedChange = { viewModel.toggleDryRunMode() }
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(20.dp))
-
-            // Hero Status Card
-            ElevatedCard(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
-            ) {
-                Column(modifier = Modifier.padding(20.dp)) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            // TopBar with Dry-Run toggle action
+            TeleVaultTopBar(
+                title = "TeleVault",
+                subtitle = when {
+                    uiState.isDryRunMode -> "Dry-Run Simulation Active"
+                    uiState.activeConnectionMode == "USER_ACCOUNT" -> "MTProto Unlimited Cloud Active"
+                    else -> "Multi-Bot Live Cloud Active"
+                },
+                actions = {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                            .padding(horizontal = TeleVaultDimens.Space8, vertical = 2.dp)
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = if (uiState.isEngineRunning && !uiState.isEnginePaused) Icons.Default.CloudUpload else Icons.Default.CloudDone,
-                                contentDescription = null,
-                                modifier = Modifier.size(32.dp),
-                                tint = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column {
-                                Text(
-                                    text = when {
-                                        uiState.isEnginePaused -> "Engine Paused"
-                                        uiState.isEngineRunning -> "Uploading in Parallel"
-                                        else -> "Upload Engine Idle"
-                                    },
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer
-                                )
-                                if (uiState.currentFileName.isNotBlank()) {
-                                    Text(
-                                        text = uiState.currentFileName,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
-                                        maxLines = 1
-                                    )
+                        Text(
+                            text = "Dry-Run",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = if (uiState.isDryRunMode) MaterialTheme.semanticColors.warning else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.width(TeleVaultDimens.Space4))
+                        Switch(
+                            checked = uiState.isDryRunMode,
+                            onCheckedChange = { viewModel.toggleDryRunMode() },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.White,
+                                checkedTrackColor = MaterialTheme.semanticColors.warning,
+                                uncheckedThumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                uncheckedTrackColor = Color.Transparent
+                            ),
+                            modifier = Modifier.size(width = 36.dp, height = 24.dp)
+                        )
+                    }
+                }
+            )
+
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(scrollState)
+                    .padding(horizontal = TeleVaultDimens.Space16, vertical = TeleVaultDimens.Space8)
+            ) {
+                // 1. Hero Upload Status Card
+                val totalQueue = uiState.pendingCount + uiState.uploadingCount + uiState.doneCount + uiState.failedCount
+                val progressRatio = if (totalQueue > 0) uiState.doneCount.toFloat() / totalQueue else 0f
+                val animatedRatio by animateFloatAsState(
+                    targetValue = progressRatio,
+                    animationSpec = tween(durationMillis = 400),
+                    label = "dashboardHeroRatio"
+                )
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(CardShape)
+                        .background(ObsidianSurfaceElevated)
+                        .border(TeleVaultDimens.BorderThin, BorderHighlight, CardShape)
+                        .padding(TeleVaultDimens.Space20)
+                ) {
+                    Column {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f).padding(end = TeleVaultDimens.Space12)
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = if (uiState.isEngineRunning && !uiState.isEnginePaused) VioletPrimary.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surfaceVariant,
+                                    modifier = Modifier.size(48.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = if (uiState.isEngineRunning && !uiState.isEnginePaused) Icons.Default.CloudUpload else Icons.Default.CloudDone,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(26.dp),
+                                            tint = if (uiState.isEngineRunning && !uiState.isEnginePaused) VioletPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
                                 }
+
+                                Spacer(modifier = Modifier.width(TeleVaultDimens.Space12))
+
+                                Column {
+                                    Text(
+                                        text = when {
+                                            uiState.isEnginePaused -> "Engine Paused"
+                                            uiState.isEngineRunning -> "Uploading in Parallel"
+                                            else -> "Engine Idle"
+                                        },
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+
+                                    if (uiState.currentFileName.isNotBlank()) {
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                        Text(
+                                            text = uiState.currentFileName,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = CyanSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    } else {
+                                        Text(
+                                            text = "${uiState.uploadingCount} active transfers",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Start / Pause / Resume Button
+                            Button(
+                                onClick = {
+                                    if (uiState.isEngineRunning) {
+                                        viewModel.togglePauseResume()
+                                    } else {
+                                        viewModel.startEngine()
+                                    }
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (uiState.isEnginePaused || !uiState.isEngineRunning) VioletPrimary else MaterialTheme.colorScheme.surfaceVariant,
+                                    contentColor = if (uiState.isEnginePaused || !uiState.isEngineRunning) Color.White else MaterialTheme.colorScheme.onSurface
+                                )
+                            ) {
+                                Icon(
+                                    imageVector = if (uiState.isEnginePaused || !uiState.isEngineRunning) Icons.Default.PlayArrow else Icons.Default.Pause,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(TeleVaultDimens.Space4))
+                                Text(
+                                    text = if (uiState.isEnginePaused) "Resume" else if (!uiState.isEngineRunning) "Start" else "Pause",
+                                    fontWeight = FontWeight.Bold
+                                )
                             }
                         }
 
-                        Button(
-                            onClick = {
-                                if (uiState.isEngineRunning) {
-                                    viewModel.togglePauseResume()
-                                } else {
-                                    viewModel.startEngine()
-                                }
-                            },
-                            shape = CircleShape,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primary,
-                                contentColor = MaterialTheme.colorScheme.onPrimary
-                            )
+                        Spacer(modifier = Modifier.height(TeleVaultDimens.Space16))
+
+                        LinearProgressIndicator(
+                            progress = { animatedRatio },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(CircleShape),
+                            color = VioletPrimary,
+                            trackColor = MaterialTheme.colorScheme.surfaceVariant
+                        )
+
+                        Spacer(modifier = Modifier.height(TeleVaultDimens.Space8))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Icon(
-                                imageVector = if (uiState.isEnginePaused || !uiState.isEngineRunning) Icons.Default.PlayArrow else Icons.Default.Pause,
-                                contentDescription = null
+                            Text(
+                                text = "${uiState.doneCount} of $totalQueue files completed",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(if (uiState.isEnginePaused) "Resume" else if (!uiState.isEngineRunning) "Start" else "Pause")
+                            Text(
+                                text = "${(animatedRatio * 100).toInt()}%",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = VioletPrimary
+                            )
                         }
                     }
+                }
 
-                    Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(TeleVaultDimens.Space20))
 
-                    val totalQueue = uiState.pendingCount + uiState.uploadingCount + uiState.doneCount + uiState.failedCount
-                    val progressRatio = if (totalQueue > 0) uiState.doneCount.toFloat() / totalQueue else 0f
+                // 2. Quick-Action Cards Row (Folders, Bots, Backups Hub)
+                Text(
+                    text = "Vault Controls",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
 
-                    LinearProgressIndicator(
-                        progress = { progressRatio },
+                Spacer(modifier = Modifier.height(TeleVaultDimens.Space8))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(TeleVaultDimens.Space12)
+                ) {
+                    QuickActionCard(
+                        title = "Folders",
+                        subtitle = "Rules & SAF",
+                        icon = Icons.Default.FolderOpen,
+                        onClick = onNavigateToFolders,
+                        modifier = Modifier.weight(1f)
+                    )
+                    QuickActionCard(
+                        title = "Bot Pool",
+                        subtitle = "${uiState.activeBots.size} active",
+                        icon = Icons.Default.SmartToy,
+                        onClick = onNavigateToBots,
+                        modifier = Modifier.weight(1f)
+                    )
+                    QuickActionCard(
+                        title = "Backups",
+                        subtitle = "Cloud & Gist",
+                        icon = Icons.Default.Backup,
+                        onClick = onNavigateToBackups,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(TeleVaultDimens.Space20))
+
+                // 3. Stats 4-Grid (Pending, Uploading, Done, Failed)
+                Text(
+                    text = "Queue Overview",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+
+                Spacer(modifier = Modifier.height(TeleVaultDimens.Space8))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(TeleVaultDimens.Space12)
+                ) {
+                    StatMetricCard(
+                        title = "Pending",
+                        count = uiState.pendingCount,
+                        icon = Icons.Default.HourglassEmpty,
+                        color = MaterialTheme.colorScheme.secondary,
+                        onClick = onNavigateToQueue,
+                        modifier = Modifier.weight(1f)
+                    )
+                    StatMetricCard(
+                        title = "Uploading",
+                        count = uiState.uploadingCount,
+                        icon = Icons.Default.CloudUpload,
+                        color = MaterialTheme.colorScheme.primary,
+                        onClick = onNavigateToQueue,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(TeleVaultDimens.Space12))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(TeleVaultDimens.Space12)
+                ) {
+                    StatMetricCard(
+                        title = "Done",
+                        count = uiState.doneCount,
+                        icon = Icons.Default.CheckCircle,
+                        color = MaterialTheme.semanticColors.success,
+                        onClick = onNavigateToQueue,
+                        modifier = Modifier.weight(1f)
+                    )
+                    StatMetricCard(
+                        title = "Failed",
+                        count = uiState.failedCount,
+                        icon = Icons.Default.Error,
+                        color = MaterialTheme.semanticColors.error,
+                        onClick = onNavigateToQueue,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(TeleVaultDimens.Space20))
+
+                // 4. Storage Ingestion Overview Card
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(CardShape)
+                        .background(ObsidianSurfaceElevated)
+                        .border(TeleVaultDimens.BorderThin, BorderSubtle, CardShape)
+                        .padding(TeleVaultDimens.Space16)
+                ) {
+                    Column {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Default.Storage,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(TeleVaultDimens.Space8))
+                            Text(
+                                text = "Vault Storage Summary",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(TeleVaultDimens.Space16))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column {
+                                Text(
+                                    text = "Indexed Files",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = "${uiState.totalMediaCount}",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+
+                            Column(horizontalAlignment = Alignment.End) {
+                                Text(
+                                    text = "Preserved in Cloud",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = CaptionBuilder.formatFileSize(uiState.uploadedBytes),
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(TeleVaultDimens.Space20))
+
+                // 5. Connection Engine Status (MTProto vs Bot Pool)
+                if (uiState.activeConnectionMode == "USER_ACCOUNT") {
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(8.dp),
-                        color = MaterialTheme.colorScheme.primary,
-                        trackColor = MaterialTheme.colorScheme.surfaceVariant
-                    )
-
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = "${uiState.doneCount} of $totalQueue items completed (${(progressRatio * 100).toInt()}%)",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(20.dp))
-
-            // Stats 4-Grid
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                StatCard(
-                    title = "Pending",
-                    value = uiState.pendingCount.toString(),
-                    icon = Icons.Default.HourglassEmpty,
-                    color = MaterialTheme.colorScheme.secondary,
-                    modifier = Modifier.weight(1f),
-                    onClick = onNavigateToQueue
-                )
-                StatCard(
-                    title = "Uploading",
-                    value = uiState.uploadingCount.toString(),
-                    icon = Icons.Default.CloudUpload,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.weight(1f),
-                    onClick = onNavigateToQueue
-                )
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                StatCard(
-                    title = "Done",
-                    value = uiState.doneCount.toString(),
-                    icon = Icons.Default.CheckCircle,
-                    color = Color(0xFF2E7D32),
-                    modifier = Modifier.weight(1f),
-                    onClick = onNavigateToQueue
-                )
-                StatCard(
-                    title = "Failed",
-                    value = uiState.failedCount.toString(),
-                    icon = Icons.Default.Error,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.weight(1f),
-                    onClick = onNavigateToQueue
-                )
-            }
-
-            Spacer(modifier = Modifier.height(20.dp))
-
-            // Storage Overview Card
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Text("Storage Ingestion Stats", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
+                            .clip(CardShape)
+                            .background(ObsidianSurfaceElevated)
+                            .border(TeleVaultDimens.BorderThin, BorderSubtle, CardShape)
+                            .padding(TeleVaultDimens.Space16)
                     ) {
-                        Column {
-                            Text("Total Media Indexed", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text("${uiState.totalMediaCount} files", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                        }
-                        Column {
-                            Text("Uploaded to Telegram", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text(CaptionBuilder.formatFileSize(uiState.uploadedBytes), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
-            }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Surface(
+                                shape = CircleShape,
+                                color = CyanSecondary.copy(alpha = 0.15f),
+                                modifier = Modifier.size(44.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Default.Person,
+                                        contentDescription = null,
+                                        tint = CyanSecondary,
+                                        modifier = Modifier.size(24.dp)
+                                    )
+                                }
+                            }
 
-            Spacer(modifier = Modifier.height(20.dp))
+                            Spacer(modifier = Modifier.width(TeleVaultDimens.Space12))
 
-            // Connection Engine Status Section
-            if (uiState.activeConnectionMode == "USER_ACCOUNT") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Telegram MTProto Engine", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    Text("Unlimited Mode (2/4 GB)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
-                }
+                            Column {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = "MTProto Direct Engine",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Spacer(modifier = Modifier.width(TeleVaultDimens.Space6))
+                                    Surface(
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = CyanSecondary.copy(alpha = 0.2f)
+                                    ) {
+                                        Text(
+                                            text = "2 / 4 GB",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = CyanSecondary,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
 
-                Spacer(modifier = Modifier.height(8.dp))
+                                Spacer(modifier = Modifier.height(2.dp))
 
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(Icons.Default.Person, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(32.dp))
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column {
-                            Text("Direct MTProto Streaming Active", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
-                            Text("Destination: ${uiState.mtprotoTargetTitle} · Bypasses Bot API 50 MB limits directly to Telegram data centers", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-                }
-            } else {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Active Bot Pool", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    OutlinedButton(onClick = onNavigateToBots) {
-                        Text("Manage Bots (${uiState.activeBots.size})")
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                if (uiState.activeBots.isEmpty()) {
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(16.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Default.SmartToy, contentDescription = null, tint = MaterialTheme.colorScheme.error)
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Text("No bots configured. Add bot tokens to begin uploads.", style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    text = "Destination: ${uiState.mtprotoTargetTitle} · Bypasses Bot API 50 MB limits directly to Telegram cloud",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                     }
                 } else {
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(CardShape)
+                            .background(ObsidianSurfaceElevated)
+                            .border(TeleVaultDimens.BorderThin, BorderSubtle, CardShape)
+                            .padding(TeleVaultDimens.Space16)
                     ) {
-                        uiState.activeBots.forEach { bot ->
-                            val statusColor = when (bot.status) {
-                                BotStatus.ACTIVE -> Color(0xFF2E7D32)
-                                BotStatus.RATE_LIMITED -> Color(0xFFF57F17)
-                                BotStatus.DISABLED_AUTH_ERROR -> Color(0xFFD32F2F)
-                                BotStatus.DISABLED_PERMISSIONS -> Color(0xFFE65100)
+                        Column {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        imageVector = Icons.Default.SmartToy,
+                                        contentDescription = null,
+                                        tint = VioletPrimary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(TeleVaultDimens.Space8))
+                                    Text(
+                                        text = "Bot Pool (${uiState.activeBots.size} configured)",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+
+                                OutlinedButton(
+                                    onClick = onNavigateToBots,
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    Text("Manage", style = MaterialTheme.typography.labelMedium)
+                                }
                             }
 
-                            Card(
-                                shape = RoundedCornerShape(20.dp),
-                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                            if (uiState.activeBots.isNotEmpty()) {
+                                Spacer(modifier = Modifier.height(TeleVaultDimens.Space12))
+                                FlowRow(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(TeleVaultDimens.Space8),
+                                    verticalArrangement = Arrangement.spacedBy(TeleVaultDimens.Space8)
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(10.dp)
-                                            .background(statusColor, CircleShape)
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(
-                                        text = "@${bot.username}",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.Medium
-                                    )
-                                    if (bot.status == BotStatus.RATE_LIMITED) {
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text("(429)", style = MaterialTheme.typography.labelSmall, color = Color(0xFFF57F17))
+                                    uiState.activeBots.forEach { bot ->
+                                        val statusColor = when (bot.status) {
+                                            BotStatus.ACTIVE -> MaterialTheme.semanticColors.success
+                                            BotStatus.RATE_LIMITED -> MaterialTheme.semanticColors.warning
+                                            BotStatus.DISABLED_AUTH_ERROR, BotStatus.DISABLED_PERMISSIONS -> MaterialTheme.semanticColors.error
+                                        }
+
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = MaterialTheme.colorScheme.surfaceVariant
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(8.dp)
+                                                        .background(statusColor, CircleShape)
+                                                )
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text(
+                                                    text = "@${bot.username}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
                         }
                     }
                 }
-            }
 
-            Spacer(modifier = Modifier.height(32.dp))
+                Spacer(modifier = Modifier.height(TeleVaultDimens.Space32))
+            }
         }
     }
 }
 
 @Composable
-private fun StatCard(
+private fun QuickActionCard(
     title: String,
-    value: String,
+    subtitle: String,
+    icon: ImageVector,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .clip(CardShape)
+            .background(ObsidianSurfaceElevated)
+            .border(TeleVaultDimens.BorderThin, BorderSubtle, CardShape)
+            .springPressFeedback(onClick = onClick)
+            .padding(TeleVaultDimens.Space12)
+    ) {
+        Column(horizontalAlignment = Alignment.Start) {
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
+                modifier = Modifier.size(36.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = title,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(TeleVaultDimens.Space8))
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun StatMetricCard(
+    title: String,
+    count: Int,
     icon: ImageVector,
     color: Color,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    Card(
-        onClick = onClick,
-        modifier = modifier,
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+    Box(
+        modifier = modifier
+            .clip(CardShape)
+            .background(ObsidianSurfaceElevated)
+            .border(TeleVaultDimens.BorderThin, BorderSubtle, CardShape)
+            .springPressFeedback(onClick = onClick)
+            .padding(TeleVaultDimens.Space16)
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
+        Column {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(title, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Icon(icon, contentDescription = null, tint = color, modifier = Modifier.size(20.dp))
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = color,
+                    modifier = Modifier.size(18.dp)
+                )
             }
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(value, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = color)
+            Spacer(modifier = Modifier.height(TeleVaultDimens.Space8))
+            Text(
+                text = count.toString(),
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                color = color
+            )
         }
     }
 }

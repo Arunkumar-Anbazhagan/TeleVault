@@ -11,8 +11,10 @@ import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -23,7 +25,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import com.televault.core.common.BatteryOptimizationHelper
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -134,7 +138,10 @@ fun TeleVaultApp(preferencesDataSource: TeleVaultPreferencesDataSource) {
         modifier = Modifier.fillMaxSize(),
         bottomBar = {
             if (isTopLevelRoute && currentRoute?.contains("OnboardingDestination") != true) {
-                NavigationBar {
+                NavigationBar(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    contentColor = MaterialTheme.colorScheme.onSurface
+                ) {
                     TopLevelDestination.entries.forEach { topLevel ->
                         val selected = currentRoute?.contains(topLevel.destination::class.simpleName ?: "", ignoreCase = true) == true
                         NavigationBarItem(
@@ -149,7 +156,20 @@ fun TeleVaultApp(preferencesDataSource: TeleVaultPreferencesDataSource) {
                                 }
                             },
                             icon = { Icon(topLevel.icon, contentDescription = topLevel.title) },
-                            label = { Text(topLevel.title, maxLines = 1) }
+                            label = {
+                                Text(
+                                    text = topLevel.title,
+                                    maxLines = 1,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                )
+                            },
+                            colors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = Color.White,
+                                selectedTextColor = MaterialTheme.colorScheme.primary,
+                                indicatorColor = MaterialTheme.colorScheme.primary,
+                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         )
                     }
                 }
@@ -175,7 +195,8 @@ fun TeleVaultApp(preferencesDataSource: TeleVaultPreferencesDataSource) {
                 DashboardScreen(
                     onNavigateToQueue = { navController.navigate(QueueDestination) },
                     onNavigateToBots = { navController.navigate(BotsDestination) },
-                    onNavigateToFolders = { navController.navigate(FoldersDestination) }
+                    onNavigateToFolders = { navController.navigate(FoldersDestination) },
+                    onNavigateToBackups = { navController.navigate(BackupsDestination) }
                 )
             }
 
