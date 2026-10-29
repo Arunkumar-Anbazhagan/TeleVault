@@ -108,6 +108,7 @@ tasks.matching { it.name == "assembleRelease" }.configureEach {
 
 dependencies {
     implementation(project(":core:common"))
+    implementation(project(":core:ui"))
     implementation(project(":core:data"))
     implementation(project(":core:crypto"))
     implementation(project(":core:telegram"))

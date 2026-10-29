@@ -24,6 +24,7 @@ rootProject.name = "TeleVault"
 
 include(":app")
 include(":core:common")
+include(":core:ui")
 include(":core:data")
 include(":core:crypto")
 include(":core:telegram")
