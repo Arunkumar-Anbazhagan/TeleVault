@@ -57,6 +57,7 @@ class MediaBackupCoordinator @Inject constructor(
             for (file in newFiles) {
                 queueDao.deleteFailedByMediaFileId(file.id)
                 val classification = RuleClassifier.classify(file, rules)
+                mediaFileDao.update(file.copy(destinationTopic = classification.destinationTopic))
                 queueDao.insert(
                     QueueItemEntity(
                         mediaFileId = file.id,
@@ -73,6 +74,7 @@ class MediaBackupCoordinator @Inject constructor(
                     val mf = mediaFileDao.getById(pending.mediaFileId)
                     if (mf != null) {
                         val classification = RuleClassifier.classify(mf, rules)
+                        mediaFileDao.update(mf.copy(destinationTopic = classification.destinationTopic))
                         queueDao.update(pending.copy(destinationTopic = classification.destinationTopic))
                     }
                 }

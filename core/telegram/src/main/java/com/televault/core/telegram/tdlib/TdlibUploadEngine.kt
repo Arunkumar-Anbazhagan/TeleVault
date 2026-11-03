@@ -223,6 +223,8 @@ open class TdlibUploadEngine(
         val uploadDeferred = CompletableDeferred<AppResult<TdlibUploadResult>>()
         var tempMsgId = 0L
         var targetFileId = -1
+        val earlySucceeded = java.util.concurrent.ConcurrentHashMap<Long, TdApi.UpdateMessageSendSucceeded>()
+        val earlyFailed = java.util.concurrent.ConcurrentHashMap<Long, TdApi.UpdateMessageSendFailed>()
 
         val collectorJob = launch {
             clientManager.updates.collect { update ->
@@ -237,31 +239,41 @@ open class TdlibUploadEngine(
                         }
                     }
                     is TdApi.UpdateMessageSendSucceeded -> {
-                        if (tempMsgId != 0L && (update.oldMessageId == tempMsgId || update.message.id == tempMsgId)) {
+                        val oldId = update.oldMessageId
+                        val msgId = update.message.id
+                        if (tempMsgId != 0L && (oldId == tempMsgId || msgId == tempMsgId)) {
                             val (remoteId, uniqueId, size) = extractFileInfo(update.message.content, file.length())
 
                             StructuredLogger.i(
                                 "TdlibUploadEngine",
-                                "Upload succeeded: msgId=${update.message.id}, remoteId=$remoteId, size=$size"
+                                "Upload succeeded: msgId=$msgId, remoteId=$remoteId, size=$size"
                             )
 
                             uploadDeferred.complete(
                                 AppResult.Success(
                                     TdlibUploadResult(
-                                        messageId = update.message.id,
+                                        messageId = msgId,
                                         remoteFileId = remoteId,
                                         remoteFileUniqueId = uniqueId,
                                         fileSize = size
                                     )
                                 )
                             )
+                        } else {
+                            if (oldId != 0L) earlySucceeded[oldId] = update
+                            earlySucceeded[msgId] = update
                         }
                     }
                     is TdApi.UpdateMessageSendFailed -> {
-                        if (tempMsgId != 0L && (update.oldMessageId == tempMsgId || update.message.id == tempMsgId)) {
+                        val oldId = update.oldMessageId
+                        val msgId = update.message.id
+                        if (tempMsgId != 0L && (oldId == tempMsgId || msgId == tempMsgId)) {
                             val err = "Upload failed: ${update.error.message} (code ${update.error.code})"
                             StructuredLogger.e("TdlibUploadEngine", err)
                             uploadDeferred.complete(AppResult.Error(RuntimeException(err), err))
+                        } else {
+                            if (oldId != 0L) earlyFailed[oldId] = update
+                            earlyFailed[msgId] = update
                         }
                     }
                 }
@@ -275,6 +287,27 @@ open class TdlibUploadEngine(
                     val message = sendResult.data
                     tempMsgId = message.id
                     targetFileId = extractTargetFileId(message.content)
+
+                    // Check if success or failure arrived before executeSuspend returned
+                    val earlySuccess = earlySucceeded[tempMsgId]
+                    if (earlySuccess != null) {
+                        val (remoteId, uniqueId, size) = extractFileInfo(earlySuccess.message.content, file.length())
+                        uploadDeferred.complete(
+                            AppResult.Success(
+                                TdlibUploadResult(
+                                    messageId = earlySuccess.message.id,
+                                    remoteFileId = remoteId,
+                                    remoteFileUniqueId = uniqueId,
+                                    fileSize = size
+                                )
+                            )
+                        )
+                    }
+                    val earlyFail = earlyFailed[tempMsgId]
+                    if (earlyFail != null) {
+                        val err = "Upload failed: ${earlyFail.error.message} (code ${earlyFail.error.code})"
+                        uploadDeferred.complete(AppResult.Error(RuntimeException(err), err))
+                    }
 
                     // If message is already finished sending immediately
                     if (message.sendingState == null) {
@@ -302,7 +335,12 @@ open class TdlibUploadEngine(
                 }
             }
 
-            uploadDeferred.await()
+            kotlinx.coroutines.withTimeoutOrNull(180_000L) {
+                uploadDeferred.await()
+            } ?: AppResult.Error(
+                java.util.concurrent.TimeoutException("Upload timed out after 3 minutes for $fileName"),
+                "Upload timed out after 3 minutes"
+            )
         } finally {
             collectorJob.cancel()
             try {

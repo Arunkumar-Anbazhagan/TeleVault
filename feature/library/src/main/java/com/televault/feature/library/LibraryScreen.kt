@@ -1,14 +1,7 @@
 package com.televault.feature.library
 
-import android.content.Intent
-import android.net.Uri
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,7 +9,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -31,32 +23,21 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.CloudDone
-import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.FilterList
-import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.SaveAlt
-import androidx.compose.material.icons.filled.Security
-import androidx.compose.material.icons.filled.Videocam
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -80,17 +61,12 @@ import com.televault.core.common.util.CaptionBuilder
 import com.televault.core.data.database.entity.MediaFileEntity
 import com.televault.core.ui.component.EmptyState
 import com.televault.core.ui.component.MovieCard
-import com.televault.core.ui.component.PrimaryButton
 import com.televault.core.ui.component.TeleVaultTopBar
 import com.televault.core.ui.theme.BorderHighlight
 import com.televault.core.ui.theme.BorderSubtle
 import com.televault.core.ui.theme.CardShape
 import com.televault.core.ui.theme.CyanSecondary
-import com.televault.core.ui.theme.DialogShape
-import com.televault.core.ui.theme.ObsidianBlack
-import com.televault.core.ui.theme.ObsidianSurface
 import com.televault.core.ui.theme.ObsidianSurfaceElevated
-import com.televault.core.ui.theme.PosterShape
 import com.televault.core.ui.theme.TeleVaultDimens
 import com.televault.core.ui.theme.TeleVaultGradients
 import com.televault.core.ui.theme.VioletPrimary
@@ -99,8 +75,10 @@ import com.televault.core.ui.util.springPressFeedback
 
 private enum class LibraryFilter(val label: String) {
     ALL("All"),
-    MOVIES("Videos"),
+    CAMERA("Camera"),
     PHOTOS("Photos"),
+    MOVIES("Videos"),
+    WHATSAPP("WhatsApp"),
     ENCRYPTED("Encrypted")
 }
 
@@ -109,15 +87,27 @@ fun LibraryScreen(
     viewModel: LibraryViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsState()
-    val context = LocalContext.current
     var selectedFilter by remember { mutableStateOf(LibraryFilter.ALL) }
 
-    val filteredFiles = remember(uiState.uploadedFiles, selectedFilter) {
+    val filteredFiles = remember(uiState.files, selectedFilter) {
         when (selectedFilter) {
-            LibraryFilter.ALL -> uiState.uploadedFiles
-            LibraryFilter.MOVIES -> uiState.uploadedFiles.filter { it.mimeType.startsWith("video/") }
-            LibraryFilter.PHOTOS -> uiState.uploadedFiles.filter { it.mimeType.startsWith("image/") }
-            LibraryFilter.ENCRYPTED -> uiState.uploadedFiles.filter { it.fileName.endsWith(".enc", ignoreCase = true) }
+            LibraryFilter.ALL -> uiState.files
+            LibraryFilter.CAMERA -> uiState.files.filter {
+                it.destinationTopic.equals("Camera", ignoreCase = true) ||
+                    it.relativePath.contains("Camera", ignoreCase = true) ||
+                    it.relativePath.contains("DCIM", ignoreCase = true) ||
+                    it.fileName.startsWith("IMG_", ignoreCase = true) ||
+                    it.fileName.startsWith("PXL_", ignoreCase = true) ||
+                    it.fileName.startsWith("DSC_", ignoreCase = true)
+            }
+            LibraryFilter.PHOTOS -> uiState.files.filter { it.mimeType.startsWith("image/", ignoreCase = true) }
+            LibraryFilter.MOVIES -> uiState.files.filter { it.mimeType.startsWith("video/", ignoreCase = true) }
+            LibraryFilter.WHATSAPP -> uiState.files.filter {
+                it.destinationTopic.equals("WhatsApp", ignoreCase = true) ||
+                    it.relativePath.contains("WhatsApp", ignoreCase = true) ||
+                    it.fileName.contains("WhatsApp", ignoreCase = true)
+            }
+            LibraryFilter.ENCRYPTED -> uiState.files.filter { it.fileName.endsWith(".enc", ignoreCase = true) }
         }
     }
 
@@ -129,7 +119,27 @@ fun LibraryScreen(
             // Cinematic Edge-to-edge TopBar
             TeleVaultTopBar(
                 title = "Vault Library",
-                subtitle = "${uiState.uploadedFiles.size} cloud media items synced"
+                subtitle = "${uiState.files.size} items (${uiState.uploadedFiles.size} synced)",
+                actions = {
+                    IconButton(
+                        onClick = { viewModel.triggerScan() },
+                        enabled = !uiState.isScanning
+                    ) {
+                        if (uiState.isScanning) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Default.Refresh,
+                                contentDescription = "Scan Media Now",
+                                tint = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
             )
 
             // Category Filter Chips
@@ -143,10 +153,23 @@ fun LibraryScreen(
                 LibraryFilter.entries.forEach { filter ->
                     val isSelected = selectedFilter == filter
                     val count = when (filter) {
-                        LibraryFilter.ALL -> uiState.uploadedFiles.size
-                        LibraryFilter.MOVIES -> uiState.uploadedFiles.count { it.mimeType.startsWith("video/") }
-                        LibraryFilter.PHOTOS -> uiState.uploadedFiles.count { it.mimeType.startsWith("image/") }
-                        LibraryFilter.ENCRYPTED -> uiState.uploadedFiles.count { it.fileName.endsWith(".enc", ignoreCase = true) }
+                        LibraryFilter.ALL -> uiState.files.size
+                        LibraryFilter.CAMERA -> uiState.files.count {
+                            it.destinationTopic.equals("Camera", ignoreCase = true) ||
+                                it.relativePath.contains("Camera", ignoreCase = true) ||
+                                it.relativePath.contains("DCIM", ignoreCase = true) ||
+                                it.fileName.startsWith("IMG_", ignoreCase = true) ||
+                                it.fileName.startsWith("PXL_", ignoreCase = true) ||
+                                it.fileName.startsWith("DSC_", ignoreCase = true)
+                        }
+                        LibraryFilter.PHOTOS -> uiState.files.count { it.mimeType.startsWith("image/", ignoreCase = true) }
+                        LibraryFilter.MOVIES -> uiState.files.count { it.mimeType.startsWith("video/", ignoreCase = true) }
+                        LibraryFilter.WHATSAPP -> uiState.files.count {
+                            it.destinationTopic.equals("WhatsApp", ignoreCase = true) ||
+                                it.relativePath.contains("WhatsApp", ignoreCase = true) ||
+                                it.fileName.contains("WhatsApp", ignoreCase = true)
+                        }
+                        LibraryFilter.ENCRYPTED -> uiState.files.count { it.fileName.endsWith(".enc", ignoreCase = true) }
                     }
 
                     FilterChip(
@@ -182,16 +205,16 @@ fun LibraryScreen(
                         .padding(TeleVaultDimens.Space24),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (uiState.uploadedFiles.isEmpty()) {
+                    if (uiState.files.isEmpty()) {
                         EmptyState(
-                            icon = Icons.Default.Movie,
-                            title = "No Cloud Media Yet",
-                            description = "Files uploaded directly or via auto-sync will appear here with rich movie posters and streaming previews."
+                            icon = Icons.Default.PhotoLibrary,
+                            title = "No Media Found",
+                            description = "Take photos or import files. TeleVault will automatically detect, categorize, and back them up."
                         )
                     } else {
                         EmptyState(
                             icon = Icons.Default.FilterList,
-                            title = "No ${selectedFilter.label} Found",
+                            title = "No ${selectedFilter.label} Items",
                             description = "Try selecting 'All' or adjusting your category filter to see your media."
                         )
                     }
@@ -209,28 +232,28 @@ fun LibraryScreen(
                     verticalArrangement = Arrangement.spacedBy(TeleVaultDimens.Space12),
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    // Hero Spotlight Banner for the latest item (when viewing All or Movies)
-                    if (selectedFilter == LibraryFilter.ALL || selectedFilter == LibraryFilter.MOVIES) {
+                    // Hero Spotlight Banner for the latest item (when viewing All or Camera or Movies)
+                    if (selectedFilter == LibraryFilter.ALL || selectedFilter == LibraryFilter.CAMERA || selectedFilter == LibraryFilter.MOVIES) {
                         val heroItem = filteredFiles.firstOrNull()
                         if (heroItem != null) {
                             item(span = { GridItemSpan(maxLineSpan) }, key = "hero_${heroItem.id}") {
                                 LibraryHeroCard(
                                     file = heroItem,
-                                    onClick = { viewModel.selectItem(heroItem) }
+                                    onClick = { viewModel.selectIndex(0) }
                                 )
                             }
                         }
                     }
 
                     // Remaining items in 2:3 Movie Poster Grid
-                    val gridItems = if (selectedFilter == LibraryFilter.ALL || selectedFilter == LibraryFilter.MOVIES) {
+                    val gridItems = if (selectedFilter == LibraryFilter.ALL || selectedFilter == LibraryFilter.CAMERA || selectedFilter == LibraryFilter.MOVIES) {
                         filteredFiles.drop(1)
                     } else {
                         filteredFiles
                     }
 
                     items(gridItems, key = { it.id }) { file ->
-                        val isVideo = file.mimeType.startsWith("video/")
+                        val isVideo = file.mimeType.startsWith("video/", ignoreCase = true)
                         val isEncrypted = file.fileName.endsWith(".enc", ignoreCase = true)
                         val resolution = formatResolution(file.width, file.height)
                         val sizeText = CaptionBuilder.formatFileSize(file.fileSizeBytes)
@@ -242,7 +265,10 @@ fun LibraryScreen(
                             isEncrypted = isEncrypted,
                             fileSizeText = sizeText,
                             resolutionText = resolution,
-                            onClick = { viewModel.selectItem(file) },
+                            onClick = {
+                                val itemIdx = filteredFiles.indexOf(file)
+                                viewModel.selectIndex(itemIdx.takeIf { it >= 0 })
+                            },
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
@@ -251,187 +277,15 @@ fun LibraryScreen(
         }
     }
 
-    // Modern Cinematic Detail & Decryption Modal Dialog
-    if (uiState.selectedItem != null) {
-        val item = uiState.selectedItem!!
-        val isEncrypted = item.fileName.endsWith(".enc", ignoreCase = true)
-        val isVideo = item.mimeType.startsWith("video/")
-        val cleanGroupId = uiState.supergroupChatId.removePrefix("-100")
-
-        AlertDialog(
-            onDismissRequest = { viewModel.selectItem(null) },
-            shape = DialogShape,
-            containerColor = ObsidianSurfaceElevated,
-            title = {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(
-                        imageVector = if (isVideo) Icons.Default.Movie else Icons.Default.Description,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(24.dp)
-                    )
-                    Spacer(modifier = Modifier.width(TeleVaultDimens.Space8))
-                    Text(
-                        text = item.fileName,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            },
-            text = {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .animateContentSize()
-                ) {
-                    // Preview Banner
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(140.dp)
-                            .clip(PosterShape)
-                            .background(ObsidianBlack)
-                            .border(TeleVaultDimens.BorderThin, BorderSubtle, PosterShape)
-                    ) {
-                        val imageRequest = remember(item.uri) {
-                            ImageRequest.Builder(context)
-                                .data(item.uri)
-                                .decoderFactory(VideoFrameDecoder.Factory())
-                                .crossfade(true)
-                                .build()
-                        }
-
-                        AsyncImage(
-                            model = imageRequest,
-                            contentDescription = item.fileName,
-                            modifier = Modifier.fillMaxSize(),
-                            contentScale = ContentScale.Crop
-                        )
-
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(TeleVaultGradients.PosterScrim)
-                        )
-
-                        if (isVideo) {
-                            Surface(
-                                shape = CircleShape,
-                                color = Color(0x99000000),
-                                modifier = Modifier
-                                    .align(Alignment.Center)
-                                    .size(44.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Default.PlayArrow,
-                                        contentDescription = null,
-                                        tint = CyanSecondary,
-                                        modifier = Modifier.size(26.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(TeleVaultDimens.Space16))
-
-                    // Metadata Summary Chips
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(TeleVaultDimens.Space6),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        DetailRow(label = "Topic", value = "#${item.destinationTopic ?: "General"}")
-                        DetailRow(label = "File Size", value = CaptionBuilder.formatFileSize(item.fileSizeBytes))
-                        if (item.width > 0 && item.height > 0) {
-                            DetailRow(label = "Resolution", value = "${item.width} × ${item.height} (${formatResolution(item.width, item.height)})")
-                        }
-                        DetailRow(label = "Format", value = item.mimeType)
-                        DetailRow(label = "Path", value = item.relativePath)
-                        DetailRow(label = "SHA-256", value = "${item.sha256Hash.take(16)}…")
-                    }
-
-                    // Decryption Status Banner
-                    if (uiState.decryptMessage != null) {
-                        Spacer(modifier = Modifier.height(TeleVaultDimens.Space12))
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(TeleVaultDimens.Space12),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                if (uiState.decryptMessage == "Decrypting...") {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(16.dp),
-                                        strokeWidth = 2.dp,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                    Spacer(modifier = Modifier.width(TeleVaultDimens.Space8))
-                                } else {
-                                    Icon(
-                                        imageVector = Icons.Default.CloudDone,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.semanticColors.success,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(TeleVaultDimens.Space8))
-                                }
-                                Text(
-                                    text = uiState.decryptMessage!!,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer
-                                )
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(TeleVaultDimens.Space8)
-                ) {
-                    if (item.telegramMessageId != null && cleanGroupId.isNotBlank()) {
-                        Button(
-                            onClick = {
-                                val link = "https://t.me/c/$cleanGroupId/${item.telegramMessageId}"
-                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link)))
-                            },
-                            shape = CardShape,
-                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
-                        ) {
-                            Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(TeleVaultDimens.Space4))
-                            Text("Open in TG", fontWeight = FontWeight.Bold)
-                        }
-                    }
-
-                    if (isEncrypted) {
-                        OutlinedButton(
-                            onClick = { viewModel.decryptAndSave(item) },
-                            shape = CardShape
-                        ) {
-                            Icon(Icons.Default.SaveAlt, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(TeleVaultDimens.Space4))
-                            Text("Decrypt & Save")
-                        }
-                    }
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { viewModel.selectItem(null) }) {
-                    Text("Close", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
+    // Full-screen interactive MediaViewer with pinch zoom, pan, and swipe navigation
+    if (uiState.selectedIndex != null && uiState.selectedIndex!! in filteredFiles.indices) {
+        MediaViewer(
+            items = filteredFiles,
+            initialIndex = uiState.selectedIndex!!,
+            supergroupChatId = uiState.supergroupChatId,
+            decryptMessage = uiState.decryptMessage,
+            onDecryptAndSave = { viewModel.decryptAndSave(it) },
+            onDismiss = { viewModel.selectIndex(null) }
         )
     }
 }
@@ -445,7 +299,7 @@ private fun LibraryHeroCard(
     onClick: () -> Unit
 ) {
     val context = LocalContext.current
-    val isVideo = file.mimeType.startsWith("video/")
+    val isVideo = file.mimeType.startsWith("video/", ignoreCase = true)
     val isEncrypted = file.fileName.endsWith(".enc", ignoreCase = true)
     val resolution = formatResolution(file.width, file.height)
 
@@ -493,7 +347,7 @@ private fun LibraryHeroCard(
                 color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)
             ) {
                 Text(
-                    text = "LATEST SYNC",
+                    text = if (file.isUploaded) "SYNCED" else "RECENT",
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.ExtraBold,
                     color = Color.White,
@@ -569,29 +423,6 @@ private fun LibraryHeroCard(
                 overflow = TextOverflow.Ellipsis
             )
         }
-    }
-}
-
-@Composable
-private fun DetailRow(label: String, value: String) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Text(
-            text = value,
-            style = MaterialTheme.typography.bodySmall,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
     }
 }
 

@@ -4,6 +4,9 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -78,6 +81,9 @@ class MainActivity : ComponentActivity() {
     @Inject
     lateinit var preferencesDataSource: TeleVaultPreferencesDataSource
 
+    @Inject
+    lateinit var mediaBackupCoordinator: com.televault.core.work.backup.MediaBackupCoordinator
+
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         super.onCreate(savedInstanceState)
@@ -86,6 +92,17 @@ class MainActivity : ComponentActivity() {
         setContent {
             TeleVaultTheme {
                 TeleVaultApp(preferencesDataSource = preferencesDataSource)
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                mediaBackupCoordinator.scanAndEnqueueNewMedia()
+            } catch (e: Exception) {
+                com.televault.core.common.util.StructuredLogger.e("MainActivity", "Failed to scan new media on resume: ${e.message}", e)
             }
         }
     }

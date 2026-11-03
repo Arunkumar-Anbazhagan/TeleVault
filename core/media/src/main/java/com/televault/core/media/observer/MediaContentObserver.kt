@@ -35,16 +35,20 @@ class MediaContentObserver @Inject constructor(
             // Debounce triggers so rapid burst shots / multiple downloads are batched
             debounceJob?.cancel()
             debounceJob = scope.launch {
-                delay(3000L)
-                StructuredLogger.i("MediaContentObserver", "Debounce complete, triggering scan for new media")
+                delay(1200L)
+                StructuredLogger.i("MediaContentObserver", "Debounce complete, triggering scan for new media (URI: $uri)")
+                onNewMediaDetected?.invoke()
+
+                // Secondary scan after 3.5s in case camera app was still writing or releasing file lock
+                delay(3500L)
                 onNewMediaDetected?.invoke()
             }
         }
     }
 
     fun startListening(callback: () -> Unit) {
-        if (isRegistered) return
         onNewMediaDetected = callback
+        if (isRegistered) return
 
         try {
             context.contentResolver.registerContentObserver(
@@ -61,6 +65,12 @@ class MediaContentObserver @Inject constructor(
             StructuredLogger.i("MediaContentObserver", "ContentObserver registered for Images & Videos")
         } catch (e: Exception) {
             StructuredLogger.w("MediaContentObserver", "Failed to register ContentObserver: ${e.message}")
+        }
+    }
+
+    fun triggerScanNow() {
+        scope.launch {
+            onNewMediaDetected?.invoke()
         }
     }
 

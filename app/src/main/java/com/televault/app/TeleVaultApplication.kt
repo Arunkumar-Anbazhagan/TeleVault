@@ -72,7 +72,8 @@ class TeleVaultApplication : Application(), Configuration.Provider {
                 }
 
                 // Real-time ContentObserver scans and queues new media immediately across all folders
-                if (prefs.backupScheduleMode != "MANUAL") {
+                val shouldMonitorMedia = prefs.autoUploadNewMedia || prefs.backupScheduleMode != "MANUAL"
+                if (shouldMonitorMedia) {
                     StructuredLogger.i("TeleVaultApplication", "Activating ContentObserver real-time monitoring for all media folders")
                     mediaContentObserver.startListening {
                         appScope.launch {
@@ -85,7 +86,7 @@ class TeleVaultApplication : Application(), Configuration.Provider {
                         }
                     }
                 } else {
-                    StructuredLogger.i("TeleVaultApplication", "Backup mode set to Manual only; stopping background observers")
+                    StructuredLogger.i("TeleVaultApplication", "Auto upload disabled and backup mode set to Manual only; stopping background observers")
                     mediaContentObserver.stopListening()
                 }
             }

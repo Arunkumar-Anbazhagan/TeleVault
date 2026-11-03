@@ -10,6 +10,7 @@ import com.televault.core.crypto.CryptoManager
 import com.televault.core.data.database.dao.MediaFileDao
 import com.televault.core.data.database.entity.MediaFileEntity
 import com.televault.core.data.datastore.TeleVaultPreferencesDataSource
+import com.televault.core.work.backup.MediaBackupCoordinator
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
@@ -18,7 +19,6 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -27,40 +27,74 @@ import java.io.FileOutputStream
 import javax.inject.Inject
 
 data class LibraryUiState(
-    val uploadedFiles: List<MediaFileEntity> = emptyList(),
+    val files: List<MediaFileEntity> = emptyList(),
+    val selectedIndex: Int? = null,
     val selectedItem: MediaFileEntity? = null,
     val supergroupChatId: String = "",
-    val decryptMessage: String? = null
-)
+    val decryptMessage: String? = null,
+    val isScanning: Boolean = false
+) {
+    val uploadedFiles: List<MediaFileEntity> get() = files.filter { it.isUploaded }
+}
 
 @HiltViewModel
 class LibraryViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
     private val mediaFileDao: MediaFileDao,
     private val cryptoManager: CryptoManager,
-    private val preferencesDataSource: TeleVaultPreferencesDataSource
+    private val preferencesDataSource: TeleVaultPreferencesDataSource,
+    private val mediaBackupCoordinator: MediaBackupCoordinator
 ) : ViewModel() {
 
-    private val _selectedItem = MutableStateFlow<MediaFileEntity?>(null)
+    private val _selectedIndex = MutableStateFlow<Int?>(null)
     private val _decryptMessage = MutableStateFlow<String?>(null)
+    private val _isScanning = MutableStateFlow(false)
 
     val uiState: StateFlow<LibraryUiState> = combine(
-        mediaFileDao.getUploadedFlow(),
+        mediaFileDao.getAllFlow(),
         preferencesDataSource.preferencesFlow,
-        _selectedItem,
-        _decryptMessage
-    ) { files, prefs, selected, decryptMsg ->
+        _selectedIndex,
+        _decryptMessage,
+        _isScanning
+    ) { files, prefs, selectedIdx, decryptMsg, scanning ->
+        val selected = if (selectedIdx != null && selectedIdx in files.indices) files[selectedIdx] else null
         LibraryUiState(
-            uploadedFiles = files,
+            files = files,
+            selectedIndex = selectedIdx,
             selectedItem = selected,
             supergroupChatId = prefs.supergroupChatId,
-            decryptMessage = decryptMsg
+            decryptMessage = decryptMsg,
+            isScanning = scanning
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), LibraryUiState())
 
     fun selectItem(item: MediaFileEntity?) {
-        _selectedItem.value = item
+        val index = if (item != null) {
+            val idx = uiState.value.files.indexOfFirst { it.id == item.id }
+            if (idx >= 0) idx else null
+        } else null
+        _selectedIndex.value = index
         _decryptMessage.value = null
+    }
+
+    fun selectIndex(index: Int?) {
+        _selectedIndex.value = index
+        _decryptMessage.value = null
+    }
+
+    fun triggerScan() {
+        if (_isScanning.value) return
+        viewModelScope.launch(Dispatchers.IO) {
+            _isScanning.value = true
+            try {
+                val newCount = mediaBackupCoordinator.scanAndEnqueueNewMedia()
+                StructuredLogger.i("LibraryViewModel", "Manual scan completed: $newCount new media files found")
+            } catch (e: Exception) {
+                StructuredLogger.e("LibraryViewModel", "Manual scan failed: ${e.message}", e)
+            } finally {
+                _isScanning.value = false
+            }
+        }
     }
 
     fun decryptAndSave(item: MediaFileEntity) {

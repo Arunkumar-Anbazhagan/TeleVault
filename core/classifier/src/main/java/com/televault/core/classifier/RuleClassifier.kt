@@ -35,7 +35,7 @@ object RuleClassifier {
         RuleEntity(
             priority = 30,
             name = "Camera",
-            pathPattern = "(?i).*(dcim/camera|dcim/100media|dcim/100andro).*",
+            pathPattern = "(?i).*(dcim/camera|dcim/100media|dcim/100andro|dcim|camera).*",
             filenamePattern = null,
             destinationTopic = "Camera",
             destinationType = DestinationType.TELEGRAM_TOPIC
@@ -121,11 +121,16 @@ object RuleClassifier {
 
         // Default fallback topic (never "General" as Telegram Bot API rejects createForumTopic("General"))
         val defaultTopic = when {
-            file.mimeType.startsWith("video/") -> "Videos"
             file.relativePath.contains("Screenshot", ignoreCase = true) || file.fileName.contains("Screenshot", ignoreCase = true) -> "Screenshots"
             file.relativePath.contains("WhatsApp", ignoreCase = true) || file.fileName.contains("WhatsApp", ignoreCase = true) -> "WhatsApp"
             file.relativePath.contains("Telegram", ignoreCase = true) || file.fileName.contains("Telegram", ignoreCase = true) -> "Telegram"
-            file.relativePath.contains("Camera", ignoreCase = true) || file.fileName.startsWith("IMG_", ignoreCase = true) || file.fileName.startsWith("PXL_", ignoreCase = true) -> "Camera"
+            file.relativePath.contains("Camera", ignoreCase = true) ||
+                file.relativePath.contains("DCIM", ignoreCase = true) ||
+                file.fileName.startsWith("IMG_", ignoreCase = true) ||
+                file.fileName.startsWith("PXL_", ignoreCase = true) ||
+                file.fileName.startsWith("DSC_", ignoreCase = true) ||
+                file.fileName.startsWith("VID_", ignoreCase = true) -> "Camera"
+            file.mimeType.startsWith("video/") -> "Videos"
             file.relativePath.contains("Pictures", ignoreCase = true) -> "Pictures"
             file.mimeType.startsWith("image/") -> "Photos"
             else -> "Files"
@@ -195,9 +200,9 @@ object RuleClassifier {
     private fun matchesPattern(input: String, patternStr: String): Boolean {
         return try {
             val regex = if (!patternStr.startsWith("(?i)") && !patternStr.startsWith("^") && patternStr.contains("*")) {
-                Pattern.compile(globToRegex(patternStr))
+                Pattern.compile(globToRegex(patternStr), Pattern.CASE_INSENSITIVE)
             } else {
-                Pattern.compile(patternStr)
+                Pattern.compile(patternStr, Pattern.CASE_INSENSITIVE)
             }
             regex.matcher(input).find()
         } catch (_: Exception) {

@@ -117,6 +117,9 @@ class MultiBotUploadEngine @Inject constructor(
                     continue
                 }
 
+                // Recover any items that might have been left stuck in UPLOADING state
+                queueDao.resetStuckUploading()
+
                 val isUserAccount = prefs.activeConnectionMode.equals("USER_ACCOUNT", ignoreCase = true)
                 val activeBots = if (isUserAccount) emptyList() else botDao.getAvailableBots()
                 if (!isUserAccount && activeBots.isEmpty()) {
@@ -188,6 +191,23 @@ class MultiBotUploadEngine @Inject constructor(
     }
 
     private suspend fun processUploadTask(item: QueueItemEntity, bot: BotEntity?) {
+        try {
+            val completed = kotlinx.coroutines.withTimeoutOrNull(240_000L) {
+                doProcessUploadTask(item, bot)
+                true
+            }
+            if (completed == null) {
+                val err = "Upload task timed out after 4 minutes"
+                StructuredLogger.e("MultiBotUploadEngine", "$err for queue item ${item.id}")
+                queueDao.recordAttempt(item.id, UploadStatus.FAILED, err)
+            }
+        } catch (e: Exception) {
+            StructuredLogger.e("MultiBotUploadEngine", "Failed upload task for item ${item.id}: ${e.message}", e)
+            queueDao.recordAttempt(item.id, UploadStatus.FAILED, e.message ?: "Upload task failed")
+        }
+    }
+
+    private suspend fun doProcessUploadTask(item: QueueItemEntity, bot: BotEntity?) {
         val prefs = preferencesDataSource.preferencesFlow.first()
         val isUserAccount = prefs.activeConnectionMode.equals("USER_ACCOUNT", ignoreCase = true)
         val supergroupId = TelegramChatIdHelper.sanitizeChatId(prefs.supergroupChatId)

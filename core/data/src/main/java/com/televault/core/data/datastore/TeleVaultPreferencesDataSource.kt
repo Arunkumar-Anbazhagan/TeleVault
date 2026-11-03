@@ -24,7 +24,7 @@ private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(na
 data class UserPreferences(
     val supergroupChatId: String = "",
     val dryRunMode: Boolean = false,
-    val autoUploadNewMedia: Boolean = false,
+    val autoUploadNewMedia: Boolean = true,
     val requireWifi: Boolean = true,
     val requireCharging: Boolean = false,
     val hideRelativePath: Boolean = false,
@@ -109,7 +109,7 @@ open class TeleVaultPreferencesDataSource internal constructor(
         UserPreferences(
             supergroupChatId = prefs[Keys.SUPERGROUP_CHAT_ID] ?: "",
             dryRunMode = prefs[Keys.DRY_RUN_MODE] ?: false,
-            autoUploadNewMedia = prefs[Keys.AUTO_UPLOAD_NEW_MEDIA] ?: false,
+            autoUploadNewMedia = prefs[Keys.AUTO_UPLOAD_NEW_MEDIA] ?: true,
             requireWifi = prefs[Keys.REQUIRE_WIFI] ?: true,
             requireCharging = prefs[Keys.REQUIRE_CHARGING] ?: false,
             hideRelativePath = prefs[Keys.HIDE_RELATIVE_PATH] ?: false,
