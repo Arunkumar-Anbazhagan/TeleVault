@@ -4,7 +4,10 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -35,10 +38,12 @@ import com.televault.core.ui.theme.semanticColors
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Dns
+import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
@@ -88,6 +93,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.televault.core.telegram.tdlib.TdLibAuthState
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     onNavigateToImportWizard: () -> Unit = {},
@@ -1783,6 +1789,254 @@ fun SettingsScreen(
                         checked = prefs.autoUploadNewMedia,
                         onCheckedChange = viewModel::setAutoUploadNewMedia
                     )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(20.dp))
+
+            // Upload & Scan Constraints (File Size Limit & Folder Exclusions)
+            SectionHeader("Upload & Scan Constraints", Icons.Default.FilterList)
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    // Part 1: File Size Limit
+                    Text(
+                        text = "Upload File Size Limit",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = if (prefs.maxUploadFileSizeMb == 0L)
+                            "Current: Unlimited (no size restriction on uploads)"
+                        else
+                            "Current: Max ${prefs.maxUploadFileSizeMb} MB (files larger than ${prefs.maxUploadFileSizeMb} MB will not be uploaded)",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    val sizePresets = listOf(
+                        0L to "Unlimited",
+                        25L to "25 MB",
+                        50L to "50 MB",
+                        100L to "100 MB",
+                        500L to "500 MB",
+                        1000L to "1 GB",
+                        2000L to "2 GB"
+                    )
+
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        sizePresets.forEach { (sizeMb, label) ->
+                            val isSelected = prefs.maxUploadFileSizeMb == sizeMb
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
+                                border = if (isSelected) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)),
+                                modifier = Modifier.clickable { viewModel.setMaxUploadFileSizeMb(sizeMb) }
+                            ) {
+                                Text(
+                                    text = label,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                    color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    var customSizeText by remember(prefs.maxUploadFileSizeMb) {
+                        mutableStateOf(if (prefs.maxUploadFileSizeMb > 0L) prefs.maxUploadFileSizeMb.toString() else "")
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = customSizeText,
+                            onValueChange = { input ->
+                                val clean = input.filter { it.isDigit() }
+                                customSizeText = clean
+                                clean.toLongOrNull()?.let { viewModel.setMaxUploadFileSizeMb(it) }
+                            },
+                            label = { Text("Custom Limit (MB)") },
+                            placeholder = { Text("0 for unlimited") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier.weight(1f),
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp)
+                        )
+                        if (prefs.maxUploadFileSizeMb > 0L) {
+                            Spacer(modifier = Modifier.width(8.dp))
+                            TextButton(onClick = {
+                                customSizeText = ""
+                                viewModel.setMaxUploadFileSizeMb(0L)
+                            }) {
+                                Text("Clear")
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(20.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(1.dp)
+                            .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.15f))
+                    )
+                    Spacer(modifier = Modifier.height(16.dp))
+
+                    // Part 2: Folder Exclusions
+                    Text(
+                        text = "Exclude Folders from Scanning",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "Photos & videos in excluded folders or matching path segments will be skipped during scanning and backup.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    // Quick Presets
+                    Text(
+                        text = "Quick Exclude Presets:",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    val commonPresets = listOf("Screenshots", "WhatsApp", "Downloads", "Telegram", "Thumbnails", "Instagram")
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        commonPresets.forEach { folderName ->
+                            val isExcluded = prefs.excludedScanFolders.any { it.equals(folderName, ignoreCase = true) }
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (isExcluded) MaterialTheme.semanticColors.error.copy(alpha = 0.15f) else MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isExcluded) MaterialTheme.semanticColors.error else MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
+                                ),
+                                modifier = Modifier.clickable {
+                                    if (isExcluded) {
+                                        viewModel.removeExcludedScanFolder(folderName)
+                                    } else {
+                                        viewModel.addExcludedScanFolder(folderName)
+                                    }
+                                }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = (if (isExcluded) "✓ Excluded: " else "+ ") + folderName,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (isExcluded) MaterialTheme.semanticColors.error else MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    // Add Custom Folder Field
+                    var customFolderInput by remember { mutableStateOf("") }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = customFolderInput,
+                            onValueChange = { customFolderInput = it },
+                            label = { Text("Add Folder to Exclude") },
+                            placeholder = { Text("e.g. DCIM/Raw, Private") },
+                            modifier = Modifier.weight(1f),
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Button(
+                            onClick = {
+                                if (customFolderInput.isNotBlank()) {
+                                    viewModel.addExcludedScanFolder(customFolderInput.trim())
+                                    customFolderInput = ""
+                                }
+                            },
+                            enabled = customFolderInput.isNotBlank(),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text("Add")
+                        }
+                    }
+
+                    // Display Excluded Folders List
+                    if (prefs.excludedScanFolders.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(14.dp))
+                        Text(
+                            text = "Currently Excluded (${prefs.excludedScanFolders.size}):",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            prefs.excludedScanFolders.forEach { excluded ->
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f),
+                                    border = BorderStroke(1.dp, MaterialTheme.semanticColors.error.copy(alpha = 0.5f))
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = excluded,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onErrorContainer
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Icon(
+                                            imageVector = Icons.Default.Close,
+                                            contentDescription = "Remove $excluded",
+                                            modifier = Modifier
+                                                .size(16.dp)
+                                                .clickable { viewModel.removeExcludedScanFolder(excluded) },
+                                            tint = MaterialTheme.colorScheme.onErrorContainer
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = "No folders currently excluded (all device media folders are scanned).",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
 

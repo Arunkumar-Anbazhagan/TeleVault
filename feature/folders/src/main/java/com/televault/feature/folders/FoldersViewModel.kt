@@ -195,7 +195,7 @@ class FoldersViewModel @Inject constructor(
 
         viewModelScope.launch {
             try {
-                val enqueuedCount = mediaBackupCoordinator.scanAndEnqueueNewMedia { scanned, newCount ->
+                val enqueuedCount = mediaBackupCoordinator.scanAndEnqueueNewMedia(forceUpload = true) { scanned, newCount ->
                     _scanProgressText.value = "Scanned $scanned files ($newCount new discovered)..."
                 }
 

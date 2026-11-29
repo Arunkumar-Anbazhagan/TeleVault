@@ -87,7 +87,7 @@ class LibraryViewModel @Inject constructor(
         viewModelScope.launch(Dispatchers.IO) {
             _isScanning.value = true
             try {
-                val newCount = mediaBackupCoordinator.scanAndEnqueueNewMedia()
+                val newCount = mediaBackupCoordinator.scanAndEnqueueNewMedia(forceUpload = true)
                 StructuredLogger.i("LibraryViewModel", "Manual scan completed: $newCount new media files found")
             } catch (e: Exception) {
                 StructuredLogger.e("LibraryViewModel", "Manual scan failed: ${e.message}", e)

@@ -639,6 +639,22 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch { preferencesDataSource.setGlobalEncryptionEnabled(enabled) }
     }
 
+    fun setMaxUploadFileSizeMb(limitMb: Long) {
+        viewModelScope.launch { preferencesDataSource.setMaxUploadFileSizeMb(limitMb) }
+    }
+
+    fun setExcludedScanFolders(folders: Set<String>) {
+        viewModelScope.launch { preferencesDataSource.setExcludedScanFolders(folders) }
+    }
+
+    fun addExcludedScanFolder(folder: String) {
+        viewModelScope.launch { preferencesDataSource.addExcludedScanFolder(folder) }
+    }
+
+    fun removeExcludedScanFolder(folder: String) {
+        viewModelScope.launch { preferencesDataSource.removeExcludedScanFolder(folder) }
+    }
+
     fun setThemeMode(mode: String) {
         viewModelScope.launch { preferencesDataSource.setThemeMode(mode) }
     }

@@ -14,6 +14,8 @@ class TeleVaultPreferencesDataSourceTest {
         assertEquals(0L, prefs.mtprotoTargetChatId)
         assertEquals("Saved Messages", prefs.mtprotoTargetTitle)
         assertEquals("BOT_POOL", prefs.activeConnectionMode)
+        assertEquals(0L, prefs.maxUploadFileSizeMb)
+        assertEquals(emptySet<String>(), prefs.excludedScanFolders)
     }
 
     @Test
@@ -21,11 +23,15 @@ class TeleVaultPreferencesDataSourceTest {
         val prefs = UserPreferences(
             mtprotoTargetChatId = -1001234567890L,
             mtprotoTargetTitle = "My Backup Channel",
-            activeConnectionMode = "USER_ACCOUNT"
+            activeConnectionMode = "USER_ACCOUNT",
+            maxUploadFileSizeMb = 100L,
+            excludedScanFolders = setOf("Screenshots", "WhatsApp")
         )
         assertEquals(-1001234567890L, prefs.mtprotoTargetChatId)
         assertEquals("My Backup Channel", prefs.mtprotoTargetTitle)
         assertEquals("USER_ACCOUNT", prefs.activeConnectionMode)
+        assertEquals(100L, prefs.maxUploadFileSizeMb)
+        assertEquals(setOf("Screenshots", "WhatsApp"), prefs.excludedScanFolders)
     }
 
     @Test

@@ -98,13 +98,17 @@ class TelegramUploadGateway @Inject constructor(
         }
 
         // Resolve absolute file path for TDLib
+        // Files sent via TDLib must retain their actual original filename without any prefix
+        var tempDir: File? = null
         var tempFile: File? = null
-        val filePath = if (task.localFile != null && task.localFile.exists()) {
+        val filePath = if (task.localFile != null && task.localFile.exists() && task.localFile.name == task.fileName) {
             task.localFile.absolutePath
         } else {
             tempFile = withContext(Dispatchers.IO) {
                 val cacheDir = context?.cacheDir ?: File(System.getProperty("java.io.tmpdir") ?: ".")
-                val temp = File(cacheDir, "mtproto_up_${System.currentTimeMillis()}_${task.fileName}")
+                val uploadDir = File(cacheDir, "up_${System.currentTimeMillis()}_${java.util.UUID.randomUUID().toString().take(8)}").apply { mkdirs() }
+                tempDir = uploadDir
+                val temp = File(uploadDir, task.fileName)
                 task.inputStreamProvider().use { input ->
                     FileOutputStream(temp).use { output ->
                         input.copyTo(output)
@@ -136,7 +140,8 @@ class TelegramUploadGateway @Inject constructor(
                     task.previewBytes != null && task.previewBytes.isNotEmpty() -> {
                         tempPreviewFile = withContext(Dispatchers.IO) {
                             val cacheDir = context?.cacheDir ?: File(System.getProperty("java.io.tmpdir") ?: ".")
-                            val temp = File(cacheDir, "preview_mtproto_${System.currentTimeMillis()}_${task.fileName}.jpg")
+                            val previewDir = File(cacheDir, "previews").apply { if (!exists()) mkdirs() }
+                            val temp = File(previewDir, "preview_${System.currentTimeMillis()}_${task.fileName}.jpg")
                             FileOutputStream(temp).use { it.write(task.previewBytes) }
                             temp
                         }
@@ -196,6 +201,7 @@ class TelegramUploadGateway @Inject constructor(
             }
         } finally {
             tempFile?.delete()
+            tempDir?.delete()
             tempThumbFile?.delete()
             tempPreviewFile?.delete()
         }

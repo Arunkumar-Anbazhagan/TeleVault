@@ -50,14 +50,29 @@ class TeleVaultApplication : Application(), Configuration.Provider {
             }
         }
 
-        // Schedule periodic database backup every 6 hours safely
+        // Schedule periodic database backup and background media sync worker
         try {
             workScheduler.schedulePeriodicBackups(intervalHours = 6)
+            workScheduler.schedulePeriodicMediaSync(intervalMinutes = 15)
         } catch (e: Exception) {
-            StructuredLogger.e("TeleVaultApplication", "Failed to schedule periodic backups: ${e.message}", e)
+            StructuredLogger.e("TeleVaultApplication", "Failed to schedule periodic workers: ${e.message}", e)
         }
 
-        // Reactively manage ContentObserver and Scheduled Daily Database Backup based on user preference
+        // Real-time ContentObserver runs continuously in the background to detect, analyse,
+        // and display new photos immediately in the app, and auto-upload them if enabled by the user.
+        StructuredLogger.i("TeleVaultApplication", "Activating ContentObserver real-time background monitoring for media storage")
+        mediaContentObserver.startListening {
+            appScope.launch {
+                try {
+                    val count = mediaBackupCoordinator.scanAndEnqueueNewMedia()
+                    StructuredLogger.i("TeleVaultApplication", "Real-time ContentObserver processed: $count new media files")
+                } catch (e: Exception) {
+                    StructuredLogger.e("TeleVaultApplication", "ContentObserver handler error: ${e.message}", e)
+                }
+            }
+        }
+
+        // Reactively manage Scheduled Daily Database Backup based on user preference
         appScope.launch {
             preferencesDataSource.preferencesFlow.collect { prefs ->
                 // Ensure daily database cloud backup is scheduled (runs once every 24 hours)
@@ -69,25 +84,6 @@ class TeleVaultApplication : Application(), Configuration.Provider {
                     )
                 } else {
                     workScheduler.cancelDailyBackup()
-                }
-
-                // Real-time ContentObserver scans and queues new media immediately across all folders
-                val shouldMonitorMedia = prefs.autoUploadNewMedia || prefs.backupScheduleMode != "MANUAL"
-                if (shouldMonitorMedia) {
-                    StructuredLogger.i("TeleVaultApplication", "Activating ContentObserver real-time monitoring for all media folders")
-                    mediaContentObserver.startListening {
-                        appScope.launch {
-                            try {
-                                val count = mediaBackupCoordinator.scanAndEnqueueNewMedia()
-                                StructuredLogger.i("TeleVaultApplication", "Real-time ContentObserver processed: $count new media files")
-                            } catch (e: Exception) {
-                                StructuredLogger.e("TeleVaultApplication", "ContentObserver handler error: ${e.message}", e)
-                            }
-                        }
-                    }
-                } else {
-                    StructuredLogger.i("TeleVaultApplication", "Auto upload disabled and backup mode set to Manual only; stopping background observers")
-                    mediaContentObserver.stopListening()
                 }
             }
         }

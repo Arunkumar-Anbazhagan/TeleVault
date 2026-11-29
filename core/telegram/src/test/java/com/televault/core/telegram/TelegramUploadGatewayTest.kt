@@ -42,11 +42,13 @@ class TelegramUploadGatewayTest {
     private var activeMode = "BOT_POOL"
     private var botApiCalled = false
     private var mtprotoCalled = false
+    private var lastUploadedDiskFileName: String? = null
 
     @Before
     fun setUp() {
         botApiCalled = false
         mtprotoCalled = false
+        lastUploadedDiskFileName = null
         activeMode = "BOT_POOL"
 
         mockPrefsSource = object : TeleVaultPreferencesDataSource() {
@@ -133,6 +135,7 @@ class TelegramUploadGatewayTest {
                 onProgress: ((Long, Long) -> Unit)?
             ): AppResult<TdlibUploadResult> {
                 mtprotoCalled = true
+                lastUploadedDiskFileName = java.io.File(filePath).name
                 onProgress?.invoke(500L, 1000L)
                 return AppResult.Success(
                     TdlibUploadResult(
@@ -252,9 +255,38 @@ class TelegramUploadGatewayTest {
         val uploadRes = (result as AppResult.Success).data
         assertEquals(222L, uploadRes.messageId)
         assertEquals("mtproto_remote_id_456", uploadRes.telegramFileId)
+        assertEquals("large_backup.zip", lastUploadedDiskFileName)
         assertTrue(mtprotoCalled)
         assertTrue(!botApiCalled)
         assertTrue(progressReported)
+    }
+
+    @Test
+    fun testUserAccountModeUploadsStreamWithActualFileNameWithoutPrefix() = runTest {
+        activeMode = "USER_ACCOUNT"
+        val gateway = TelegramUploadGateway(
+            context = dummyContext,
+            preferencesDataSource = mockPrefsSource,
+            botPoolManager = mockBotPool,
+            apiClient = mockApiClient,
+            tdlibUploadEngine = mockTdlibUploadEngine,
+            tdlibChannelResolver = mockTdlibResolver
+        )
+
+        val item = UploadItem(
+            id = "streamItem",
+            fileName = "my_vacation_photo.jpg",
+            mimeType = "image/jpeg",
+            fileSizeBytes = 500L,
+            caption = "Photo caption",
+            inputStreamProvider = { java.io.ByteArrayInputStream(ByteArray(500)) },
+            localFile = null // forces gateway to buffer stream to disk
+        )
+
+        val result = gateway.uploadFile(item)
+        assertTrue(result is AppResult.Success)
+        assertTrue(mtprotoCalled)
+        assertEquals("my_vacation_photo.jpg", lastUploadedDiskFileName)
     }
 
     @Test

@@ -305,7 +305,14 @@ class MultiBotUploadEngine @Inject constructor(
             botRateLimiter.acquirePermission(bot.token, supergroupId)
         }
 
-        // 4. Check File Size Limit (Enforced only for Bot API, zero limits for MTProto User Account mode)
+        // 4. Check Configured File Size Limit & Bot API Limits
+        if (prefs.maxUploadFileSizeMb > 0 && mediaFile.fileSizeBytes > prefs.maxUploadFileSizeMb * 1024L * 1024L) {
+            val limitMsg = "File size (${CaptionBuilder.formatFileSize(mediaFile.fileSizeBytes)}) exceeds configured upload limit (${prefs.maxUploadFileSizeMb} MB)."
+            StructuredLogger.w("MultiBotUploadEngine", limitMsg)
+            queueDao.recordAttempt(item.id, UploadStatus.FAILED, limitMsg)
+            return
+        }
+
         if (!isUserAccount) {
             val maxBotApiBytes = if (prefs.customBotApiServerUrl.isNotBlank()) 2000L * 1024 * 1024 else 49L * 1024 * 1024
             if (mediaFile.fileSizeBytes > maxBotApiBytes) {
@@ -345,7 +352,8 @@ class MultiBotUploadEngine @Inject constructor(
 
         val (streamProvider, uploadLength, uploadName, uploadMime) = if (shouldEncrypt) {
             tempEncryptedFile = withContext(Dispatchers.IO) {
-                val temp = File(context.cacheDir, "enc_${System.currentTimeMillis()}_${mediaFile.fileName}.enc")
+                val encDir = File(context.cacheDir, "enc_${System.currentTimeMillis()}_${java.util.UUID.randomUUID().toString().take(6)}").apply { mkdirs() }
+                val temp = File(encDir, "${mediaFile.fileName}.enc")
                 context.contentResolver.openInputStream(Uri.parse(mediaFile.uri))?.use { rawIn ->
                     FileOutputStream(temp).use { encOut ->
                         cryptoManager.encryptStream(rawIn, encOut)

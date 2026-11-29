@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.televault.core.common.util.CaptionBuilder
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -53,7 +54,9 @@ data class UserPreferences(
     val mediaUploadMode: String = "DOCUMENT", // always DOCUMENT for actual files
     val backupScheduleMode: String = "AS_SOON_AS_DETECTED", // "AS_SOON_AS_DETECTED", "SCHEDULED", "MANUAL"
     val scheduledBackupHour: Int = 0,
-    val scheduledBackupMinute: Int = 0
+    val scheduledBackupMinute: Int = 0,
+    val maxUploadFileSizeMb: Long = 0L, // 0L means unlimited
+    val excludedScanFolders: Set<String> = emptySet()
 )
 
 @Singleton
@@ -101,6 +104,8 @@ open class TeleVaultPreferencesDataSource internal constructor(
         val BACKUP_SCHEDULE_MODE = stringPreferencesKey("backup_schedule_mode")
         val SCHEDULED_BACKUP_HOUR = intPreferencesKey("scheduled_backup_hour")
         val SCHEDULED_BACKUP_MINUTE = intPreferencesKey("scheduled_backup_minute")
+        val MAX_UPLOAD_FILE_SIZE_MB = longPreferencesKey("max_upload_file_size_mb")
+        val EXCLUDED_SCAN_FOLDERS = stringSetPreferencesKey("excluded_scan_folders")
     }
 
     open val preferencesFlow: Flow<UserPreferences> = context?.dataStore?.data?.map { prefs ->
@@ -136,7 +141,9 @@ open class TeleVaultPreferencesDataSource internal constructor(
             mediaUploadMode = prefs[Keys.MEDIA_UPLOAD_MODE] ?: "DOCUMENT",
             backupScheduleMode = prefs[Keys.BACKUP_SCHEDULE_MODE] ?: defaultMode,
             scheduledBackupHour = prefs[Keys.SCHEDULED_BACKUP_HOUR] ?: 0,
-            scheduledBackupMinute = prefs[Keys.SCHEDULED_BACKUP_MINUTE] ?: 0
+            scheduledBackupMinute = prefs[Keys.SCHEDULED_BACKUP_MINUTE] ?: 0,
+            maxUploadFileSizeMb = prefs[Keys.MAX_UPLOAD_FILE_SIZE_MB] ?: 0L,
+            excludedScanFolders = prefs[Keys.EXCLUDED_SCAN_FOLDERS] ?: emptySet()
         )
     } ?: kotlinx.coroutines.flow.flowOf(UserPreferences())
 
@@ -222,6 +229,32 @@ open class TeleVaultPreferencesDataSource internal constructor(
             it[Keys.SCHEDULED_BACKUP_MINUTE] = minute
         }
     }
+    suspend fun setMaxUploadFileSizeMb(limitMb: Long) {
+        context?.dataStore?.edit {
+            it[Keys.MAX_UPLOAD_FILE_SIZE_MB] = limitMb.coerceAtLeast(0L)
+        }
+    }
+    suspend fun setExcludedScanFolders(folders: Set<String>) {
+        context?.dataStore?.edit {
+            it[Keys.EXCLUDED_SCAN_FOLDERS] = folders
+        }
+    }
+    suspend fun addExcludedScanFolder(folder: String) {
+        val clean = folder.trim()
+        if (clean.isBlank()) return
+        context?.dataStore?.edit {
+            val current = it[Keys.EXCLUDED_SCAN_FOLDERS] ?: emptySet()
+            it[Keys.EXCLUDED_SCAN_FOLDERS] = current + clean
+        }
+    }
+    suspend fun removeExcludedScanFolder(folder: String) {
+        val clean = folder.trim()
+        if (clean.isBlank()) return
+        context?.dataStore?.edit {
+            val current = it[Keys.EXCLUDED_SCAN_FOLDERS] ?: emptySet()
+            it[Keys.EXCLUDED_SCAN_FOLDERS] = current - clean
+        }
+    }
 
     suspend fun restoreAllPreferences(prefs: UserPreferences) {
         context?.dataStore?.edit {
@@ -255,6 +288,8 @@ open class TeleVaultPreferencesDataSource internal constructor(
             it[Keys.BACKUP_SCHEDULE_MODE] = prefs.backupScheduleMode
             it[Keys.SCHEDULED_BACKUP_HOUR] = prefs.scheduledBackupHour
             it[Keys.SCHEDULED_BACKUP_MINUTE] = prefs.scheduledBackupMinute
+            it[Keys.MAX_UPLOAD_FILE_SIZE_MB] = prefs.maxUploadFileSizeMb
+            it[Keys.EXCLUDED_SCAN_FOLDERS] = prefs.excludedScanFolders
         }
     }
 }

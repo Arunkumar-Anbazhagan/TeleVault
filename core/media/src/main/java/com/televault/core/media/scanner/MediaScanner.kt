@@ -12,10 +12,12 @@ import com.televault.core.data.database.dao.MediaFileDao
 import com.televault.core.data.database.dao.QueueDao
 import com.televault.core.data.database.entity.FolderEntity
 import com.televault.core.data.database.entity.MediaFileEntity
+import com.televault.core.data.datastore.TeleVaultPreferencesDataSource
 import com.televault.core.media.metadata.ExifMetadataExtractor
 import com.televault.core.media.util.FileHashUtil
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import java.util.UUID
 import javax.inject.Inject
@@ -26,21 +28,48 @@ class MediaScanner @Inject constructor(
     @ApplicationContext private val context: Context,
     private val mediaFileDao: MediaFileDao,
     private val folderDao: FolderDao,
-    private val queueDao: QueueDao
+    private val queueDao: QueueDao,
+    private val preferencesDataSource: TeleVaultPreferencesDataSource
 ) {
+
+    fun isPathExcluded(relativePath: String, fileName: String, excludedFolders: Set<String>): Boolean {
+        if (excludedFolders.isEmpty()) return false
+        val cleanPath = relativePath.trim('/', '\\').lowercase()
+        val segments = cleanPath.split('/', '\\').filter { it.isNotBlank() }
+        val cleanName = fileName.trim().lowercase()
+
+        return excludedFolders.any { excluded ->
+            val norm = excluded.trim('/', '\\').lowercase()
+            if (norm.isEmpty()) false
+            else {
+                segments.any { seg ->
+                    seg == norm ||
+                    (norm.endsWith("s") && seg == norm.dropLast(1)) ||
+                    (seg.endsWith("s") && norm == seg.dropLast(1))
+                } ||
+                cleanPath.contains(norm) ||
+                cleanName == norm ||
+                cleanPath.startsWith(norm) ||
+                cleanPath.endsWith(norm)
+            }
+        }
+    }
 
     /**
      * Scans MediaStore (Images & Videos) and any configured SAF folders.
      * Returns a list of newly discovered, deduplicated MediaFileEntities.
      */
     suspend fun scanAll(onProgress: ((scanned: Int, newFiles: Int) -> Unit)? = null): List<MediaFileEntity> = withContext(Dispatchers.IO) {
+        val prefs = try { preferencesDataSource.preferencesFlow.first() } catch (e: Exception) { null }
+        val excludedFolders = prefs?.excludedScanFolders ?: emptySet()
         val newMediaFiles = mutableListOf<MediaFileEntity>()
         var scannedCount = 0
 
         // 1. Scan MediaStore Images
         val mediaStoreImages = scanMediaStoreUri(
             collection = MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-            isImage = true
+            isImage = true,
+            excludedFolders = excludedFolders
         )
         for (item in mediaStoreImages) {
             scannedCount++
@@ -54,7 +83,8 @@ class MediaScanner @Inject constructor(
         // 2. Scan MediaStore Videos
         val mediaStoreVideos = scanMediaStoreUri(
             collection = MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
-            isImage = false
+            isImage = false,
+            excludedFolders = excludedFolders
         )
         for (item in mediaStoreVideos) {
             scannedCount++
@@ -68,7 +98,7 @@ class MediaScanner @Inject constructor(
         // 3. Scan SAF folders
         val folders = folderDao.getActiveFolders()
         for (folder in folders) {
-            scanSafFolder(folder) { uri, name, path, size, mime, mtime ->
+            scanSafFolder(folder, excludedFolders) { uri, name, path, size, mime, mtime ->
                 scannedCount++
                 val entity = processDiscoveredFile(uri, name, path, size, mime, mtime)
                 if (entity != null) {
@@ -184,7 +214,7 @@ class MediaScanner @Inject constructor(
         val dateModifiedMs: Long
     )
 
-    private fun scanMediaStoreUri(collection: Uri, isImage: Boolean): List<DiscoveredItem> {
+    private fun scanMediaStoreUri(collection: Uri, isImage: Boolean, excludedFolders: Set<String>): List<DiscoveredItem> {
         val items = mutableListOf<DiscoveredItem>()
         val projection = arrayOf(
             MediaStore.MediaColumns._ID,
@@ -227,6 +257,12 @@ class MediaScanner @Inject constructor(
                     val mime = c.getString(mimeCol) ?: if (isImage) "image/jpeg" else "video/mp4"
                     val mtimeSec = c.getLong(mtimeCol)
                     val relPath = if (pathCol != -1) c.getString(pathCol) ?: name else name
+
+                    // Filter out excluded folders
+                    if (isPathExcluded(relPath, name, excludedFolders)) {
+                        continue
+                    }
+
                     val contentUri = ContentUris.withAppendedId(collection, id)
 
                     items.add(
@@ -249,11 +285,16 @@ class MediaScanner @Inject constructor(
 
     private suspend fun scanSafFolder(
         folder: FolderEntity,
+        excludedFolders: Set<String>,
         consumer: suspend (Uri, String, String, Long, String, Long) -> Unit
     ) {
+        if (isPathExcluded(folder.displayName, "", excludedFolders)) {
+            StructuredLogger.d("MediaScanner", "Skipping excluded SAF folder: ${folder.displayName}")
+            return
+        }
         try {
             val rootDoc = DocumentFile.fromTreeUri(context, Uri.parse(folder.treeUri)) ?: return
-            traverseDocFile(rootDoc, "", folder, consumer)
+            traverseDocFile(rootDoc, "", folder, excludedFolders, consumer)
         } catch (e: Exception) {
             StructuredLogger.w("MediaScanner", "Failed to scan SAF folder ${folder.displayName}: ${e.message}")
         }
@@ -263,6 +304,7 @@ class MediaScanner @Inject constructor(
         dir: DocumentFile,
         currentPath: String,
         folder: FolderEntity,
+        excludedFolders: Set<String>,
         consumer: suspend (Uri, String, String, Long, String, Long) -> Unit
     ) {
         val files = dir.listFiles()
@@ -270,10 +312,14 @@ class MediaScanner @Inject constructor(
             val name = file.name ?: continue
             if (folder.ignoreHidden && name.startsWith(".")) continue
 
+            val subPath = if (currentPath.isEmpty()) name else "$currentPath/$name"
+            if (isPathExcluded(subPath, name, excludedFolders)) {
+                continue
+            }
+
             if (file.isDirectory) {
                 if (folder.isRecursive) {
-                    val subPath = if (currentPath.isEmpty()) name else "$currentPath/$name"
-                    traverseDocFile(file, subPath, folder, consumer)
+                    traverseDocFile(file, subPath, folder, excludedFolders, consumer)
                 }
             } else {
                 val mime = file.type ?: "application/octet-stream"

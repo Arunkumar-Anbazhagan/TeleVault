@@ -359,5 +359,44 @@ class SettingsViewModelTest {
 
         io.mockk.verify { mockWorkScheduler.triggerUploadWork(any()) }
     }
+
+    @Test
+    fun testSetMaxUploadFileSizeMb_updatesPreference() = runTest(testDispatcher) {
+        val viewModel = SettingsViewModel(
+            context = context,
+            preferencesDataSource = preferencesDataSource,
+            tdLibAuthManager = tdLibAuthManager,
+            tdLibClientManager = tdLibClientManager,
+            channelResolver = channelResolver
+        )
+
+        viewModel.setMaxUploadFileSizeMb(150L)
+        testScheduler.advanceUntilIdle()
+
+        coVerify { preferencesDataSource.setMaxUploadFileSizeMb(150L) }
+    }
+
+    @Test
+    fun testExcludedScanFolders_updatesPreference() = runTest(testDispatcher) {
+        val viewModel = SettingsViewModel(
+            context = context,
+            preferencesDataSource = preferencesDataSource,
+            tdLibAuthManager = tdLibAuthManager,
+            tdLibClientManager = tdLibClientManager,
+            channelResolver = channelResolver
+        )
+
+        viewModel.setExcludedScanFolders(setOf("Screenshots", "Downloads"))
+        testScheduler.advanceUntilIdle()
+        coVerify { preferencesDataSource.setExcludedScanFolders(setOf("Screenshots", "Downloads")) }
+
+        viewModel.addExcludedScanFolder("WhatsApp")
+        testScheduler.advanceUntilIdle()
+        coVerify { preferencesDataSource.addExcludedScanFolder("WhatsApp") }
+
+        viewModel.removeExcludedScanFolder("WhatsApp")
+        testScheduler.advanceUntilIdle()
+        coVerify { preferencesDataSource.removeExcludedScanFolder("WhatsApp") }
+    }
 }
 

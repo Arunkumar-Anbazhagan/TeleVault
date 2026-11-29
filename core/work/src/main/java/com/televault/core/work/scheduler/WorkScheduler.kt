@@ -72,6 +72,29 @@ class WorkScheduler @Inject constructor(
     }
 
     /**
+     * Schedules recurring background sync to scan, analyze, and display new photos even when the app is in the background.
+     */
+    fun schedulePeriodicMediaSync(intervalMinutes: Long = 15) {
+        val constraints = Constraints.Builder()
+            .setRequiredNetworkType(NetworkType.CONNECTED)
+            .build()
+
+        val request = PeriodicWorkRequestBuilder<ScheduledBackupWorker>(
+            intervalMinutes,
+            TimeUnit.MINUTES
+        )
+        .setConstraints(constraints)
+        .build()
+
+        workManager.enqueueUniquePeriodicWork(
+            "televault_periodic_media_sync",
+            ExistingPeriodicWorkPolicy.KEEP,
+            request
+        )
+        StructuredLogger.i("WorkScheduler", "Scheduled periodic media sync worker every $intervalMinutes minutes")
+    }
+
+    /**
      * Schedules daily backup and upload at a custom time of day (e.g. 12:00 AM).
      * Calculates the initial delay until the next occurrence of [hour]:[minute].
      */
