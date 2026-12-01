@@ -28,7 +28,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.FileDownload
+import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Lock
@@ -36,6 +39,7 @@ import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Warning
+import com.televault.core.classifier.RuleFormat
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -89,6 +93,25 @@ fun FoldersScreen(
     val context = LocalContext.current
 
     var showAddRuleDialog by remember { mutableStateOf(false) }
+    var showExportFormatDialog by remember { mutableStateOf(false) }
+
+    val exportJsonLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri: Uri? ->
+        if (uri != null) viewModel.exportRulesToUri(uri, RuleFormat.JSON)
+    }
+
+    val exportCsvLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/csv")
+    ) { uri: Uri? ->
+        if (uri != null) viewModel.exportRulesToUri(uri, RuleFormat.CSV)
+    }
+
+    val importRulesLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) viewModel.importRulesFromUri(uri)
+    }
 
     // Required media permissions based on Android API level
     val requiredPermissions = remember {
@@ -381,6 +404,68 @@ fun FoldersScreen(
 
                 Spacer(modifier = Modifier.height(TeleVaultDimens.Space8))
 
+                // Import / Export Rules Row
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(TeleVaultDimens.Space8)
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            importRulesLauncher.launch(
+                                arrayOf("application/json", "text/csv", "text/comma-separated-values", "text/plain", "*/*")
+                            )
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.FileDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(TeleVaultDimens.Space4))
+                        Text("Import Rules")
+                    }
+
+                    OutlinedButton(
+                        onClick = { showExportFormatDialog = true },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.FileUpload, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(TeleVaultDimens.Space4))
+                        Text("Export Rules")
+                    }
+                }
+
+                if (!uiState.ruleActionMessage.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(TeleVaultDimens.Space8))
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = TeleVaultDimens.Space12, vertical = TeleVaultDimens.Space8),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = uiState.ruleActionMessage!!,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1f)
+                            )
+                            IconButton(
+                                onClick = viewModel::clearRuleActionMessage,
+                                modifier = Modifier.size(24.dp)
+                            ) {
+                                Icon(Icons.Default.Close, contentDescription = "Dismiss", modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(TeleVaultDimens.Space8))
+
                 // Readable "IF pattern THEN topic" Rules List
                 Column(verticalArrangement = Arrangement.spacedBy(TeleVaultDimens.Space12)) {
                     uiState.rules.forEach { rule ->
@@ -410,6 +495,91 @@ fun FoldersScreen(
                     isEncrypted = encrypt
                 )
                 showAddRuleDialog = false
+            }
+        )
+    }
+
+    // Export Format Picker Dialog (JSON or CSV)
+    if (showExportFormatDialog) {
+        AlertDialog(
+            onDismissRequest = { showExportFormatDialog = false },
+            shape = DialogShape,
+            containerColor = ObsidianSurfaceElevated,
+            title = {
+                Text("Export Rules", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            },
+            text = {
+                Text(
+                    "Choose a file format to export your classification rules.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showExportFormatDialog = false
+                        exportJsonLauncher.launch("televault_rules.json")
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = VioletPrimary)
+                ) {
+                    Text("JSON", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(TeleVaultDimens.Space8)) {
+                    TextButton(onClick = { showExportFormatDialog = false }) {
+                        Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            showExportFormatDialog = false
+                            exportCsvLauncher.launch("televault_rules.csv")
+                        },
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text("CSV", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        )
+    }
+
+    // New Folder -> Create Topic Confirmation Dialog (Supergroup)
+    val promptFolder = uiState.pendingTopicPromptFolder
+    if (promptFolder != null) {
+        AlertDialog(
+            onDismissRequest = { viewModel.dismissCreateTopicForFolder(promptFolder) },
+            shape = DialogShape,
+            containerColor = ObsidianSurfaceElevated,
+            title = {
+                Text(
+                    text = "Create Topic for \"$promptFolder\"?",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = "A new folder \"$promptFolder\" was found. Since your upload destination is a Supergroup, would you like to create a new topic \"#$promptFolder\" and route files from this folder there?",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = { viewModel.confirmCreateTopicForFolder(promptFolder) },
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = VioletPrimary)
+                ) {
+                    Text("Create Topic", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { viewModel.dismissCreateTopicForFolder(promptFolder) }) {
+                    Text("Not Now", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
         )
     }

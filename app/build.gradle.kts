@@ -7,6 +7,21 @@ plugins {
     id("com.google.dagger.hilt.android")
 }
 
+val releaseSigningInputs = mapOf(
+    "RELEASE_KEYSTORE_PATH" to providers.environmentVariable("RELEASE_KEYSTORE_PATH").orNull,
+    "RELEASE_KEYSTORE_PASSWORD" to providers.environmentVariable("RELEASE_KEYSTORE_PASSWORD").orNull,
+    "RELEASE_KEY_ALIAS" to providers.environmentVariable("RELEASE_KEY_ALIAS").orNull,
+    "RELEASE_KEY_PASSWORD" to providers.environmentVariable("RELEASE_KEY_PASSWORD").orNull
+)
+val hasReleaseSigningInput = releaseSigningInputs.values.any { !it.isNullOrBlank() }
+val hasCompleteReleaseSigningInputs = releaseSigningInputs.values.all { !it.isNullOrBlank() }
+
+if (hasReleaseSigningInput && !hasCompleteReleaseSigningInputs) {
+    throw GradleException("Set all RELEASE_KEYSTORE_PATH, RELEASE_KEYSTORE_PASSWORD, RELEASE_KEY_ALIAS, and RELEASE_KEY_PASSWORD values to sign release APKs.")
+}
+
+val supportedAbis = listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
+
 android {
     namespace = "com.televault.app"
     compileSdk = 35
@@ -21,11 +36,26 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    signingConfigs {
+        if (hasCompleteReleaseSigningInputs) {
+            create("release") {
+                storeFile = file(releaseSigningInputs.getValue("RELEASE_KEYSTORE_PATH")!!)
+                storePassword = releaseSigningInputs.getValue("RELEASE_KEYSTORE_PASSWORD")
+                keyAlias = releaseSigningInputs.getValue("RELEASE_KEY_ALIAS")
+                keyPassword = releaseSigningInputs.getValue("RELEASE_KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (hasCompleteReleaseSigningInputs) {
+                signingConfigs.getByName("release")
+            } else {
+                null
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -60,7 +90,7 @@ android {
         abi {
             isEnable = true
             reset()
-            include("armeabi-v7a", "arm64-v8a")
+            include(*supportedAbis.toTypedArray())
             isUniversalApk = false
         }
     }
@@ -86,18 +116,17 @@ tasks.register("copyReleaseApksToBuildOutput") {
         val apkDir = layout.buildDirectory.dir("outputs/apk/release").get().asFile
         val version = android.defaultConfig.versionName ?: "1.0.0"
 
-        val arm64Apk = File(apkDir, "app-arm64-v8a-release.apk")
-        val armv7Apk = File(apkDir, "app-armeabi-v7a-release.apk")
+        supportedAbis.forEach { abi ->
+            val signedApk = File(apkDir, "app-$abi-release.apk")
+            val unsignedApk = File(apkDir, "app-$abi-release-unsigned.apk")
+            val apk = if (signedApk.exists()) signedApk else unsignedApk
+            if (!apk.exists()) {
+                throw GradleException("Expected release APK for ABI $abi at ${apk.absolutePath}")
+            }
 
-        if (arm64Apk.exists()) {
-            val dest = File(outputDir, "TeleVault-v$version-arm64-v8a.apk")
-            arm64Apk.copyTo(dest, overwrite = true)
-            println("Copied ${arm64Apk.name} to ${dest.absolutePath} (${dest.length()} bytes)")
-        }
-        if (armv7Apk.exists()) {
-            val dest = File(outputDir, "TeleVault-v$version-armeabi-v7a.apk")
-            armv7Apk.copyTo(dest, overwrite = true)
-            println("Copied ${armv7Apk.name} to ${dest.absolutePath} (${dest.length()} bytes)")
+            val destination = File(outputDir, "TeleVault-v$version-$abi.apk")
+            apk.copyTo(destination, overwrite = true)
+            println("Copied ${apk.name} to ${destination.absolutePath} (${destination.length()} bytes)")
         }
     }
 }

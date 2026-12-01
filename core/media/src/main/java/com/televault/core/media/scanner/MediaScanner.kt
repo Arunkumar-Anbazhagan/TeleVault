@@ -294,7 +294,7 @@ class MediaScanner @Inject constructor(
         }
         try {
             val rootDoc = DocumentFile.fromTreeUri(context, Uri.parse(folder.treeUri)) ?: return
-            traverseDocFile(rootDoc, "", folder, excludedFolders, consumer)
+            traverseDocFile(rootDoc, folder.displayName, folder, excludedFolders, consumer)
         } catch (e: Exception) {
             StructuredLogger.w("MediaScanner", "Failed to scan SAF folder ${folder.displayName}: ${e.message}")
         }

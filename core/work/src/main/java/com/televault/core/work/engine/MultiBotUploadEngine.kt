@@ -10,6 +10,7 @@ import com.televault.core.common.util.StructuredLogger
 import com.televault.core.common.util.TelegramChatIdHelper
 import com.televault.core.crypto.CryptoManager
 import com.televault.core.classifier.RuleClassifier
+import com.televault.core.classifier.SmartTagger
 import com.televault.core.data.database.dao.BotDao
 import com.televault.core.data.database.dao.MediaFileDao
 import com.televault.core.data.database.dao.QueueDao
@@ -74,7 +75,8 @@ class MultiBotUploadEngine @Inject constructor(
     private val telegramUploadGateway: com.televault.core.telegram.gateway.TelegramUploadGateway,
     private val uploadDao: com.televault.core.data.database.dao.UploadDao,
     private val tdlibChannelResolver: com.televault.core.telegram.tdlib.TdlibChannelResolver,
-    private val ruleDao: com.televault.core.data.database.dao.RuleDao
+    private val ruleDao: com.televault.core.data.database.dao.RuleDao,
+    private val smartTagger: SmartTagger
 ) {
 
     private val engineScope = CoroutineScope(Dispatchers.IO)
@@ -120,7 +122,8 @@ class MultiBotUploadEngine @Inject constructor(
                 // Recover any items that might have been left stuck in UPLOADING state
                 queueDao.resetStuckUploading()
 
-                val isUserAccount = prefs.activeConnectionMode.equals("USER_ACCOUNT", ignoreCase = true)
+                val isUserAccount = prefs.activeConnectionMode.equals("USER_ACCOUNT", ignoreCase = true) ||
+                    prefs.activeConnectionMode.equals("MTPROTO_USER", ignoreCase = true)
                 val activeBots = if (isUserAccount) emptyList() else botDao.getAvailableBots()
                 if (!isUserAccount && activeBots.isEmpty()) {
                     StructuredLogger.w("MultiBotUploadEngine", "No active bots in pool. Waiting...")
@@ -209,7 +212,8 @@ class MultiBotUploadEngine @Inject constructor(
 
     private suspend fun doProcessUploadTask(item: QueueItemEntity, bot: BotEntity?) {
         val prefs = preferencesDataSource.preferencesFlow.first()
-        val isUserAccount = prefs.activeConnectionMode.equals("USER_ACCOUNT", ignoreCase = true)
+        val isUserAccount = prefs.activeConnectionMode.equals("USER_ACCOUNT", ignoreCase = true) ||
+            prefs.activeConnectionMode.equals("MTPROTO_USER", ignoreCase = true)
         val supergroupId = TelegramChatIdHelper.sanitizeChatId(prefs.supergroupChatId)
         if (!isUserAccount && (supergroupId.isBlank() || !TelegramChatIdHelper.isValidSupergroupId(supergroupId))) {
             val err = if (supergroupId.isBlank()) {
@@ -271,19 +275,28 @@ class MultiBotUploadEngine @Inject constructor(
             uploadDao.markUploading(mediaFile.sha256Hash, targetChatId)
         }
 
-        // 1.5 Determine and persist the effective topic for the media item
+        // 1.5 Determine and persist the effective topic for the media item using current rules (+ Smart Tagging if enabled)
         val activeRules = try { ruleDao.getActiveRulesOrdered() } catch (e: Exception) { emptyList() }
-        val effectiveTopic = if (!item.destinationTopic.isNullOrBlank() && !item.destinationTopic.equals("General", ignoreCase = true)) {
-            item.destinationTopic
-        } else {
-            val rules = if (activeRules.isNotEmpty()) activeRules else RuleClassifier.DEFAULT_SEED_RULES
-            val classified = RuleClassifier.classify(mediaFile, rules)
+        val rules = if (activeRules.isNotEmpty()) activeRules else RuleClassifier.DEFAULT_SEED_RULES
+        var classified = RuleClassifier.classify(mediaFile, rules)
+        if (classified.matchedRuleName == null && prefs.enableSmartTagging && mediaFile.mimeType.startsWith("image/", ignoreCase = true)) {
+            val tag = smartTagger.labelImageFromUri(context, Uri.parse(mediaFile.uri))
+            if (!tag.isNullOrBlank()) {
+                classified = RuleClassifier.classify(mediaFile, rules, smartTagFallback = tag)
+            }
+        }
+        val effectiveTopic = classified.destinationTopic
+        if (item.destinationTopic != effectiveTopic || mediaFile.destinationTopic != effectiveTopic) {
             try {
-                queueDao.update(item.copy(destinationTopic = classified.destinationTopic))
+                if (item.destinationTopic != effectiveTopic) {
+                    queueDao.update(item.copy(destinationTopic = effectiveTopic, isEncrypted = classified.isEncrypted || item.isEncrypted))
+                }
+                if (mediaFile.destinationTopic != effectiveTopic) {
+                    mediaFileDao.update(mediaFile.copy(destinationTopic = effectiveTopic))
+                }
             } catch (e: Exception) {
                 StructuredLogger.w("MultiBotUploadEngine", "Failed to update item destinationTopic: ${e.message}")
             }
-            classified.destinationTopic
         }
 
         // 2. Resolve Topic Thread ID (forum topic creation for user account or bot mode)
@@ -291,11 +304,27 @@ class MultiBotUploadEngine @Inject constructor(
             if (!effectiveTopic.isNullOrBlank() && prefs.mtprotoTargetType != "SAVED_MESSAGES" && prefs.mtprotoTargetType != "CHANNEL") {
                 when (val topicRes = tdlibChannelResolver.getOrCreateTopic(targetChatId, effectiveTopic)) {
                     is AppResult.Success -> topicRes.data
+                    is AppResult.Error -> {
+                        if (prefs.mtprotoTargetType.equals("SUPERGROUP", ignoreCase = true)) {
+                            val err = "Topic resolution failed for '$effectiveTopic': ${topicRes.message}"
+                            StructuredLogger.e("MultiBotUploadEngine", err)
+                            queueDao.recordAttempt(item.id, UploadStatus.FAILED, err)
+                            return
+                        }
+                        null
+                    }
                     else -> null
                 }
             } else null
         } else if (bot != null && supergroupId.isNotBlank()) {
-            resolveForumTopic(bot.token, supergroupId, effectiveTopic)
+            val resolvedThreadId = resolveForumTopic(bot.token, supergroupId, effectiveTopic)
+            if (resolvedThreadId == null) {
+                val err = "Could not resolve or create forum topic '$effectiveTopic' in $supergroupId"
+                StructuredLogger.e("MultiBotUploadEngine", err)
+                queueDao.recordAttempt(item.id, UploadStatus.FAILED, err)
+                return
+            }
+            resolvedThreadId
         } else {
             null
         }

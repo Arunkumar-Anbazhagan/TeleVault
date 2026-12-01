@@ -168,25 +168,34 @@ cd TeleVault
 # Build the Debug APK
 ./gradlew assembleDebug
 
-# Build the Minified & Shrunk Signed Release APK
+# Build the minified and shrunk release APKs
 ./gradlew assembleRelease
 ```
 
-The compiled APKs will be located at:
-- **Signed Release APK**: `app/build/outputs/apk/release/app-release.apk`
+Release APKs are generated for `armeabi-v7a`, `arm64-v8a`, `x86`, and `x86_64`:
+- `app/build/outputs/apk/release/app-armeabi-v7a-release.apk`
+- `app/build/outputs/apk/release/app-arm64-v8a-release.apk`
+- `app/build/outputs/apk/release/app-x86-release.apk`
+- `app/build/outputs/apk/release/app-x86_64-release.apk`
 - **Debug APK**: `app/build/outputs/apk/debug/app-debug.apk`
+
+Release APKs are unsigned unless all of these environment variables are set: `RELEASE_KEYSTORE_PATH`, `RELEASE_KEYSTORE_PASSWORD`, `RELEASE_KEY_ALIAS`, and `RELEASE_KEY_PASSWORD`. Never commit the keystore or its passwords.
+When unsigned, Gradle adds `-unsigned` to each release APK filename.
 
 ### Install via ADB
 Connect your Android device with USB debugging enabled, then run:
 ```bash
-adb install -r app/build/outputs/apk/release/app-release.apk
+adb install -r app/build/outputs/apk/release/app-arm64-v8a-release-unsigned.apk
 ```
+Choose the APK matching your device architecture; signed builds omit `-unsigned` from the filename.
 
 ---
 
-## 🚀 Automated GitHub Tag Releases
+## 🚀 GitHub Actions APK Builds and Releases
 
-A GitHub Actions workflow is pre-configured at [`.github/workflows/release.yml`](.github/workflows/release.yml).
+A GitHub Actions workflow at [`.github/workflows/release.yml`](.github/workflows/release.yml) runs tests and builds all four ABI APKs on every branch push. Download the APKs, `SHA256SUMS.txt`, and `SIGNING_CERTIFICATES.txt` from the workflow run's **Artifacts**.
+
+To sign builds, add these repository Actions secrets: `RELEASE_KEYSTORE_BASE64`, `RELEASE_KEYSTORE_PASSWORD`, `RELEASE_KEY_ALIAS`, and `RELEASE_KEY_PASSWORD`. Encode the keystore file as Base64 for the first secret. Keep the keystore private and backed up; losing it prevents updates signed with that key. If signing secrets are absent, branch pushes still upload unsigned APKs and mark them as unsigned; tagged GitHub releases require signing secrets.
 
 To release a new version of TeleVault:
 1. Create and push a Git version tag (e.g., `v1.0.0`):
@@ -196,11 +205,11 @@ To release a new version of TeleVault:
    ```
 2. GitHub Actions will automatically:
    - Run the full unit test suite.
-   - Compile and shrink the signed Release APK using R8.
-   - Generate SHA-256 checksums.
-   - Publish a GitHub Release containing `TeleVault-v1.0.0.apk` and `TeleVault-v1.0.0.apk.sha256`.
+   - Compile and shrink the four ABI-specific APKs using R8.
+   - Generate SHA-256 checksums and signing-certificate fingerprints.
+   - Publish the APKs and metadata to a GitHub Release.
 
-You can also trigger releases manually from the GitHub Actions tab via **Run workflow**!
+You can also trigger a release manually from the GitHub Actions tab via **Run workflow**.
 
 ---
 

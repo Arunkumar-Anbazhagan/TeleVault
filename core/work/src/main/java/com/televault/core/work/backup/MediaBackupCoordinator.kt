@@ -2,20 +2,30 @@ package com.televault.core.work.backup
 
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import androidx.core.content.ContextCompat
+import com.televault.core.classifier.ClassificationResult
 import com.televault.core.classifier.RuleClassifier
+import com.televault.core.classifier.SmartTagger
 import com.televault.core.common.util.StructuredLogger
 import com.televault.core.data.database.dao.MediaFileDao
 import com.televault.core.data.database.dao.QueueDao
 import com.televault.core.data.database.dao.RuleDao
+import com.televault.core.data.database.entity.MediaFileEntity
 import com.televault.core.data.database.entity.QueueItemEntity
+import com.televault.core.data.database.entity.RuleEntity
 import com.televault.core.data.datastore.TeleVaultPreferencesDataSource
+import com.televault.core.data.datastore.UserPreferences
 import com.televault.core.media.scanner.MediaScanner
 import com.televault.core.telegram.tdlib.TdLibClientManager
 import com.televault.core.work.engine.MultiBotUploadEngine
 import com.televault.core.work.service.UploadForegroundService
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -28,8 +38,76 @@ class MediaBackupCoordinator @Inject constructor(
     private val queueDao: QueueDao,
     private val uploadEngine: MultiBotUploadEngine,
     private val preferencesDataSource: TeleVaultPreferencesDataSource,
-    private val tdLibClientManager: TdLibClientManager
+    private val tdLibClientManager: TdLibClientManager,
+    private val smartTagger: SmartTagger
 ) {
+    constructor(
+        context: Context,
+        mediaScanner: MediaScanner,
+        mediaFileDao: MediaFileDao,
+        ruleDao: RuleDao,
+        queueDao: QueueDao,
+        uploadEngine: MultiBotUploadEngine,
+        preferencesDataSource: TeleVaultPreferencesDataSource,
+        tdLibClientManager: TdLibClientManager
+    ) : this(
+        context = context,
+        mediaScanner = mediaScanner,
+        mediaFileDao = mediaFileDao,
+        ruleDao = ruleDao,
+        queueDao = queueDao,
+        uploadEngine = uploadEngine,
+        preferencesDataSource = preferencesDataSource,
+        tdLibClientManager = tdLibClientManager,
+        smartTagger = SmartTagger()
+    )
+
+    private val _pendingNewFolders = MutableStateFlow<List<String>>(emptyList())
+    val pendingNewFolders: StateFlow<List<String>> = _pendingNewFolders.asStateFlow()
+    private val dismissedFolders = ConcurrentHashMap.newKeySet<String>()
+
+    fun dismissNewFolder(folderName: String) {
+        dismissedFolders.add(folderName.lowercase())
+        _pendingNewFolders.value = _pendingNewFolders.value.filterNot { it.equals(folderName, ignoreCase = true) }
+    }
+
+    private suspend fun classifyFile(
+        file: MediaFileEntity,
+        rules: List<RuleEntity>,
+        enableSmartTagging: Boolean
+    ): ClassificationResult {
+        val initial = RuleClassifier.classify(file, rules)
+        if (initial.matchedRuleName == null && enableSmartTagging && file.mimeType.startsWith("image/", ignoreCase = true)) {
+            val tag = smartTagger.labelImageFromUri(context, Uri.parse(file.uri))
+            if (!tag.isNullOrBlank()) {
+                return RuleClassifier.classify(file, rules, smartTagFallback = tag)
+            }
+        }
+        return initial
+    }
+
+    private fun isSupergroupDestination(prefs: UserPreferences): Boolean {
+        val isUserAccount = prefs.activeConnectionMode.equals("USER_ACCOUNT", ignoreCase = true) ||
+            prefs.activeConnectionMode.equals("MTPROTO_USER", ignoreCase = true)
+        return if (isUserAccount) {
+            prefs.mtprotoTargetChatId != 0L && prefs.mtprotoTargetType.equals("SUPERGROUP", ignoreCase = true)
+        } else {
+            prefs.supergroupChatId.isNotBlank()
+        }
+    }
+
+    private fun extractFolderName(relativePath: String, fileName: String): String? {
+        val normalized = relativePath.replace('\\', '/').trim('/')
+        val folderPath = if (normalized.endsWith("/$fileName", ignoreCase = true)) {
+            normalized.removeSuffix("/$fileName")
+        } else if (normalized.equals(fileName, ignoreCase = true)) {
+            ""
+        } else {
+            normalized
+        }
+        val segment = folderPath.split('/').lastOrNull { it.isNotBlank() } ?: return null
+        return segment.takeIf { it.isNotBlank() }
+    }
     /**
      * Scans media storage for new photos and media, auto-classifies them according to rules,
      * stores and displays them immediately in the app, and if auto-upload is allowed (or forced),
@@ -55,11 +133,38 @@ class MediaBackupCoordinator @Inject constructor(
 
             val rules = ruleDao.getActiveRulesOrdered().ifEmpty { RuleClassifier.DEFAULT_SEED_RULES }
             val prefs = preferencesDataSource.preferencesFlow.first()
+            val isSupergroup = isSupergroupDestination(prefs)
+            val discoveredFolders = linkedSetOf<String>()
 
             // Classify and update destination topic for new files so they are immediately displayed with correct metadata
+            val classifications = HashMap<String, ClassificationResult>(newFiles.size)
             for (file in newFiles) {
-                val classification = RuleClassifier.classify(file, rules)
+                val classification = classifyFile(file, rules, prefs.enableSmartTagging)
+                classifications[file.id] = classification
                 mediaFileDao.update(file.copy(destinationTopic = classification.destinationTopic))
+
+                if (isSupergroup) {
+                    val folderName = extractFolderName(file.relativePath, file.fileName)
+                    if (folderName != null && !dismissedFolders.contains(folderName.lowercase())) {
+                        val hasDedicatedRule = rules.any { r ->
+                            r.destinationTopic.equals(folderName, ignoreCase = true) ||
+                                (r.pathPattern?.contains(folderName, ignoreCase = true) == true)
+                        }
+                        if (!hasDedicatedRule) {
+                            discoveredFolders.add(folderName)
+                        }
+                    }
+                }
+            }
+
+            if (discoveredFolders.isNotEmpty()) {
+                val current = _pendingNewFolders.value.toMutableList()
+                for (folder in discoveredFolders) {
+                    if (current.none { it.equals(folder, ignoreCase = true) }) {
+                        current.add(folder)
+                    }
+                }
+                _pendingNewFolders.value = current
             }
 
             val shouldAutoUpload = forceUpload || prefs.autoUploadNewMedia
@@ -77,7 +182,7 @@ class MediaBackupCoordinator @Inject constructor(
                     }
 
                     queueDao.deleteFailedByMediaFileId(file.id)
-                    val classification = RuleClassifier.classify(file, rules)
+                    val classification = classifications[file.id] ?: classifyFile(file, rules, prefs.enableSmartTagging)
                     queueDao.insert(
                         QueueItemEntity(
                             mediaFileId = file.id,
@@ -88,15 +193,22 @@ class MediaBackupCoordinator @Inject constructor(
                     enqueuedCount++
                 }
 
-                // Also re-classify existing pending queue items if they have blank or generic topic
+                // Re-classify existing pending queue items so rule updates always take effect
                 val pendingItems = queueDao.getPendingItems(200)
                 for (pending in pendingItems) {
-                    if (pending.destinationTopic.isBlank() || pending.destinationTopic.equals("General", ignoreCase = true)) {
-                        val mf = mediaFileDao.getById(pending.mediaFileId)
-                        if (mf != null) {
-                            val classification = RuleClassifier.classify(mf, rules)
+                    val mf = mediaFileDao.getById(pending.mediaFileId)
+                    if (mf != null) {
+                        val classification = classifyFile(mf, rules, prefs.enableSmartTagging)
+                        if (mf.destinationTopic != classification.destinationTopic) {
                             mediaFileDao.update(mf.copy(destinationTopic = classification.destinationTopic))
-                            queueDao.update(pending.copy(destinationTopic = classification.destinationTopic))
+                        }
+                        if (pending.destinationTopic != classification.destinationTopic || pending.destinationTopic.equals("General", ignoreCase = true)) {
+                            queueDao.update(
+                                pending.copy(
+                                    destinationTopic = classification.destinationTopic,
+                                    isEncrypted = classification.isEncrypted || prefs.globalEncryptionEnabled
+                                )
+                            )
                         }
                     }
                 }
